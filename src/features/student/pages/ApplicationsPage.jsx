@@ -7,59 +7,49 @@
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { ChevronRight, ClipboardList, Plus, Search } from 'lucide-react'
-import { useStore } from '../../../store/useStore'
-import { getApplicationsForStudent, getListing, getListingCompany } from '../../../store/selectors'
-import { useAuth } from '../../../context/authContext'
+import { useApi } from '../../../hooks/useApi'
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle'
+import { api } from '../../../lib/api'
 import { APP_STATUS, APP_STATUS_LIST } from '../../../lib/constants'
-import { formatDate } from '../../../lib/format'
+import { formatDate, listingCompany } from '../../../lib/format'
 import { PATHS } from '../../../routes/paths'
-import { Avatar, Badge, Button, EmptyState, Input, PageHeader, Select, StatCard, StatusBadge, Table, Td, Th } from '../../../components/ui'
+import { Alert, Avatar, Badge, Button, EmptyState, Input, PageHeader, Select, Spinner, StatCard, StatusBadge, Table, Td, Th } from '../../../components/ui'
 import ApplicationDrawer from '../components/ApplicationDrawer'
 import ExternalApplicationModal from '../components/ExternalApplicationModal'
 
 // one shape for both kinds of applications so the table and the drawer can treat them the same
-function buildRows(db, studentId) {
-  const internal = getApplicationsForStudent(db, studentId).map((app) => {
-    const listing = getListing(db, app.listingId)
-    const company = getListingCompany(db, listing)
+function buildRows(apps, exts) {
+  const internal = apps.map((app) => {
+    const listing = app.listing ?? null
     return {
       kind: 'internal',
       id: app.id,
       title: listing?.title ?? 'Listing removed',
-      companyName: company?.name ?? '',
+      companyName: listingCompany(listing).name,
       city: listing?.city ?? '',
-      logo: company?.logo ?? null,
       status: app.status,
       appliedAt: app.appliedAt,
       app,
       listing,
     }
   })
-  const external = (db.externalApplications ?? [])
-    .filter((e) => e.studentId === studentId)
-    .map((ext) => {
-      const listing = ext.fromListingId ? getListing(db, ext.fromListingId) : null
-      return {
-        kind: 'external',
-        id: ext.id,
-        title: ext.title,
-        companyName: ext.company,
-        city: listing?.city ?? '',
-        logo: null,
-        status: ext.status,
-        appliedAt: ext.appliedAt,
-        ext,
-        listing,
-      }
-    })
+  const external = exts.map((ext) => ({
+    kind: 'external',
+    id: ext.id,
+    title: ext.title,
+    companyName: ext.company,
+    city: '',
+    status: ext.status,
+    appliedAt: ext.appliedAt,
+    ext,
+  }))
   return [...internal, ...external].sort((a, b) => new Date(b.appliedAt) - new Date(a.appliedAt))
 }
 
 export default function ApplicationsPage() {
   useDocumentTitle('My applications')
-  const { db } = useStore()
-  const { user } = useAuth()
+  const apps = useApi('/applications')
+  const exts = useApi('/external-applications')
   const [params, setParams] = useSearchParams()
 
   const [query, setQuery] = useState('')
@@ -72,15 +62,24 @@ export default function ApplicationsPage() {
   const prefillId = params.get('addExternal')
   useEffect(() => {
     if (!prefillId) return
-    const listing = getListing(db, prefillId)
-    setModal({
-      key: `prefill-${prefillId}`,
-      initial: listing ? { title: listing.title, company: listing.companyName ?? '', link: listing.externalUrl ?? '', fromListingId: listing.id } : null,
-    })
     setParams({}, { replace: true })
-  }, [prefillId, db, setParams])
+    api
+      .get(`/listings/${prefillId}`)
+      .catch(() => null)
+      .then((listing) =>
+        setModal({
+          key: `prefill-${prefillId}`,
+          initial: listing ? { title: listing.title, company: listing.companyName ?? '', link: listing.externalUrl ?? '', fromListingId: listing.id } : null,
+        }),
+      )
+  }, [prefillId, setParams])
 
-  const rows = buildRows(db, user.id)
+  const reload = () => {
+    apps.reload()
+    exts.reload()
+  }
+  const error = apps.error ?? exts.error
+  const rows = buildRows(apps.data?.data ?? [], exts.data?.data ?? [])
   const selected = rows.find((r) => r.id === selectedId) ?? null
 
   const q = query.trim().toLowerCase()
@@ -103,7 +102,13 @@ export default function ApplicationsPage() {
         }
       />
 
-      {rows.length === 0 ? (
+      {error ? (
+        <Alert tone="danger" title="Could not load your applications">
+          {error.message}
+        </Alert>
+      ) : apps.loading || exts.loading ? (
+        <Spinner label="Loading your applications" />
+      ) : rows.length === 0 ? (
         <div className="rounded-xl border border-line bg-white">
           <EmptyState
             icon={ClipboardList}
@@ -181,7 +186,7 @@ export default function ApplicationsPage() {
                     >
                       <Td>
                         <div className="flex items-center gap-3">
-                          <Avatar name={r.companyName} src={r.logo} />
+                          <Avatar name={r.companyName} />
                           <div className="min-w-0">
                             <p className="truncate text-[13px] font-semibold text-ink">{r.title}</p>
                             <p className="truncate text-[11px] text-muted">{[r.companyName, r.city].filter(Boolean).join(' · ')}</p>
@@ -207,8 +212,8 @@ export default function ApplicationsPage() {
         </>
       )}
 
-      <ApplicationDrawer row={selected} onClose={() => setSelectedId(null)} />
-      {modal && <ExternalApplicationModal key={modal.key} open initial={modal.initial} onClose={() => setModal(null)} />}
+      <ApplicationDrawer row={selected} onClose={() => setSelectedId(null)} onChanged={reload} />
+      {modal && <ExternalApplicationModal key={modal.key} open initial={modal.initial} onAdded={exts.reload} onClose={() => setModal(null)} />}
     </div>
   )
 }

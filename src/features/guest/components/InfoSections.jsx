@@ -29,7 +29,7 @@ export default function InfoSections() {
                   <div className="grid size-10 place-items-center rounded-lg bg-primary-soft text-primary">
                     <Icon className="size-5" />
                   </div>
-                  <span className="font-serif text-2xl text-primary/70">0{i + 1}</span>
+                  <span className="font-serif text-2xl text-primary">0{i + 1}</span>
                 </div>
                 <h3 className="mt-5 text-xl font-bold">{title}</h3>
                 <p className="mt-2 text-sm leading-relaxed text-body">{text}</p>

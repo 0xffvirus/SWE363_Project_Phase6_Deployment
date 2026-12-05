@@ -5,13 +5,11 @@
 */
 import { useState } from 'react'
 import { ExternalLink, Trash2 } from 'lucide-react'
-import { useStore } from '../../../store/useStore'
 import { useAuth } from '../../../context/authContext'
 import { useToast } from '../../../context/toastContext'
-import { addNotification, setApplicationStatus } from '../../../store/actions'
+import { api } from '../../../lib/api'
 import { APP_STATUS, APP_STATUS_LIST } from '../../../lib/constants'
 import { formatDate } from '../../../lib/format'
-import { PATHS } from '../../../routes/paths'
 import { Avatar, Button, ConfirmDialog, Drawer, Select, StatusBadge, Textarea } from '../../../components/ui'
 import ApplicationTimeline from './ApplicationTimeline'
 
@@ -32,20 +30,23 @@ function Heading({ children }) {
 
 // status + notes form for an external application (keyed by id so it resets per application)
 function ExternalEditor({ ext, onSaved }) {
-  const { update } = useStore()
   const toast = useToast()
   const [status, setStatus] = useState(ext.status)
   const [notes, setNotes] = useState(ext.notes ?? '')
+  const [saving, setSaving] = useState(false)
 
-  const save = () => {
-    const now = new Date().toISOString()
-    update('externalApplications', ext.id, (row) => ({
-      status,
-      notes: notes.trim(),
-      history: status !== row.status ? [...(row.history ?? []), { status, at: now, note: 'Updated by you' }] : row.history,
-    }))
-    toast.success('Application updated.')
-    onSaved?.()
+  // the server adds the status change to the history
+  const save = async () => {
+    setSaving(true)
+    try {
+      await api.patch(`/external-applications/${ext.id}`, { status, notes: notes.trim() })
+      toast.success('Application updated.')
+      onSaved?.()
+    } catch (err) {
+      toast.error(err.message)
+    } finally {
+      setSaving(false)
+    }
   }
 
   return (
@@ -53,71 +54,64 @@ function ExternalEditor({ ext, onSaved }) {
       <Select label="Update status" options={APP_STATUS_LIST} value={status} onChange={(e) => setStatus(e.target.value)} />
       <Textarea label="Notes" rows={3} maxLength={500} value={notes} onChange={(e) => setNotes(e.target.value)} />
       <div>
-        <Button onClick={save}>Save</Button>
+        <Button onClick={save} disabled={saving}>
+          Save
+        </Button>
       </div>
     </div>
   )
 }
 
 /**
- * row: { kind: 'internal' | 'external', id, title, companyName, city, logo, status, appliedAt, app?, ext?, listing? }
+ * row: { kind: 'internal' | 'external', id, title, companyName, city, status, appliedAt, app?, ext?, listing? }
+ * onChanged() is called after a change so the page can reload its lists.
  */
-export default function ApplicationDrawer({ row, onClose }) {
-  const { transaction, remove } = useStore()
+export default function ApplicationDrawer({ row, onClose, onChanged }) {
   const { profile } = useAuth()
   const toast = useToast()
   const [confirm, setConfirm] = useState(null) // 'withdraw' | 'decline' | 'delete'
+  const [busy, setBusy] = useState(false)
 
   if (!row) return null
   const internal = row.kind === 'internal'
   const { app, ext, listing } = row
   const history = internal ? app.history : ext.history
 
-  const withdraw = () => {
-    transaction((db) => setApplicationStatus(db, [app.id], APP_STATUS.WITHDRAWN, 'Withdrawn by student', { notify: false }))
-    toast.success('Application withdrawn.')
+  // the server changes the status and notifies the company (decline)
+  const run = async (request, message, after) => {
     setConfirm(null)
+    setBusy(true)
+    try {
+      await request()
+      toast.success(message)
+      after?.()
+      onChanged?.()
+    } catch (err) {
+      toast.error(err.message)
+    } finally {
+      setBusy(false)
+    }
   }
-
-  const decline = () => {
-    transaction((db) => {
-      const next = setApplicationStatus(db, [app.id], APP_STATUS.WITHDRAWN, 'Offer declined', { notify: false })
-      if (!listing?.companyId) return next
-      return addNotification(next, {
-        userId: listing.companyId,
-        type: 'status',
-        title: 'Offer declined',
-        message: `${profile.name} declined the offer for ${listing.title}.`,
-        link: PATHS.company.applicants(listing.id),
-      })
-    })
-    toast.success('Offer declined. The company was notified.')
-    setConfirm(null)
-  }
-
-  const deleteExternal = () => {
-    remove('externalApplications', ext.id)
-    toast.success('Application deleted.')
-    setConfirm(null)
-    onClose()
-  }
+  const withdraw = () => run(() => api.post(`/applications/${app.id}/withdraw`), 'Application withdrawn.')
+  const decline = () => run(() => api.post(`/applications/${app.id}/decline`), 'Offer declined. The company was notified.')
+  const deleteExternal = () => run(() => api.del(`/external-applications/${ext.id}`), 'Application deleted.', onClose)
 
   let footer = null
   if (internal && WITHDRAWABLE.includes(app.status)) {
     footer = (
-      <Button variant="danger-outline" fullWidth onClick={() => setConfirm('withdraw')}>
+      <Button variant="danger-outline" fullWidth disabled={busy} onClick={() => setConfirm('withdraw')}>
         Withdraw application
       </Button>
     )
   } else if (internal && app.status === APP_STATUS.ACCEPTED) {
     footer = (
-      <Button variant="danger-outline" fullWidth onClick={() => setConfirm('decline')}>
+      <Button variant="danger-outline" fullWidth disabled={busy} onClick={() => setConfirm('decline')}>
         Decline offer
       </Button>
     )
   } else if (!internal) {
     footer = (
-      <Button variant="danger-outline" icon={Trash2} fullWidth onClick={() => setConfirm('delete')}>
+      <Button variant="danger-outline" icon={Trash2} fullWidth disabled={busy} onClick={() => setConfirm('delete')}>
         Delete from tracker
       </Button>
     )
@@ -129,7 +123,7 @@ export default function ApplicationDrawer({ row, onClose }) {
   return (
     <>
       <Drawer open onClose={onClose} footer={footer}>
-        <Avatar name={row.companyName} size="lg" src={row.logo} />
+        <Avatar name={row.companyName} size="lg" />
         <h2 className="mt-4 text-[26px] leading-tight font-bold">{row.title}</h2>
         <p className="mt-1 text-xs text-muted">{[row.companyName, row.city].filter(Boolean).join(' · ')}</p>
         <StatusBadge status={row.status} className="mt-3" />
@@ -179,7 +173,7 @@ export default function ApplicationDrawer({ row, onClose }) {
           <div className="mt-6 border-t border-line pt-6">
             <Heading>Update this application</Heading>
             <p className="mt-0.5 mb-3 text-xs text-muted">External applications are never updated automatically.</p>
-            <ExternalEditor key={ext.id} ext={ext} />
+            <ExternalEditor key={ext.id} ext={ext} onSaved={onChanged} />
           </div>
         )}
       </Drawer>

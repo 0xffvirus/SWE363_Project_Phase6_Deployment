@@ -23,17 +23,22 @@ export default function ResetPasswordPage() {
   const [confirm, setConfirm] = useState('')
   const [errors, setErrors] = useState({})
   const [linkError, setLinkError] = useState('')
+  const [pending, setPending] = useState(false)
 
-  const submit = (e) => {
+  const submit = async (e) => {
     e.preventDefault()
     const found = { password: validatePassword(password), confirm: validateConfirm(password, confirm) }
     if (!isValid(found)) {
       setErrors(found)
       return
     }
-    const result = resetPassword(token, password)
+    setPending(true)
+    const result = await resetPassword(token, password)
+    setPending(false)
     if (!result.ok) {
-      setLinkError(result.message)
+      // a password the server refused goes on its field; anything else means the link is bad
+      if (result.field === 'password') setErrors({ password: result.message })
+      else setLinkError(result.message)
       return
     }
     toast.success('Password updated. Please log in.')
@@ -85,7 +90,7 @@ export default function ResetPasswordPage() {
             setErrors((er) => ({ ...er, confirm: '' }))
           }}
         />
-        <Button type="submit" size="lg" fullWidth>
+        <Button type="submit" size="lg" fullWidth loading={pending}>
           Reset password
         </Button>
         <Link to={PATHS.login} className="flex items-center justify-center gap-1.5 text-xs font-medium text-primary hover:underline">

@@ -1,6 +1,8 @@
 import Account from '../../models/Account.js'
 import Application from '../../models/Application.js'
+import Company from '../../models/Company.js'
 import Listing from '../../models/Listing.js'
+import Student from '../../models/Student.js'
 import { audit } from '../../services/audit.js'
 import { ACCOUNT_STATUS, POSTING_STATUS, ROLES } from '../../utils/constants.js'
 import { conflict, forbidden, notFound } from '../../utils/HttpError.js'
@@ -15,6 +17,18 @@ export async function listUsers(req, res) {
   if (status) filter.status = status
   if (q) filter.$or = [{ name: containsText(q) }, { email: containsText(q) }]
   res.json(await paginate(Account, filter, { page, limit, sort: { createdAt: -1 } }))
+}
+
+// GET /api/admin/users/:id (FR-AD2) - the user drawer: account, profile and how many applications / postings it has
+export async function getUser(req, res) {
+  const account = await Account.findOne({ _id: req.params.id, role: { $ne: ROLES.ADMIN } })
+  if (!account) throw notFound('User')
+  const isCompany = account.role === ROLES.COMPANY
+  const [profile, count] = await Promise.all([
+    (isCompany ? Company : Student).findById(account._id),
+    isCompany ? Listing.countDocuments({ companyId: account._id }) : Application.countDocuments({ studentId: account._id }),
+  ])
+  res.json({ account, profile, [isCompany ? 'postings' : 'applications']: count })
 }
 
 // admins (including the one asking) can't be suspended or reactivated here

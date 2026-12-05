@@ -1,6 +1,8 @@
-// Edit an imported listing before publishing it (FR-AD4)
+// Edit an imported listing before publishing it (FR-AD4). onSave(patch) returns a promise; its errors land on the fields.
 import { useState } from 'react'
 import { Button, Input, Modal, Select } from '../../../components/ui'
+import { useToast } from '../../../context/toastContext'
+import { fieldErrors } from '../../../lib/api'
 import { CITIES, TRAINING_TYPES } from '../../../lib/constants'
 import { validateUrl } from '../../../lib/validation'
 
@@ -19,31 +21,41 @@ export default function ImportEditModal({ item, onClose, onSave }) {
     externalUrl: item.externalUrl ?? '',
   })
   const [errors, setErrors] = useState({})
+  const [saving, setSaving] = useState(false)
+  const toast = useToast()
   const set = (key) => (e) => {
     setForm((f) => ({ ...f, [key]: e.target.value }))
     setErrors((er) => ({ ...er, [key]: '' }))
   }
 
-  const save = (e) => {
+  const save = async (e) => {
     e.preventDefault()
     const urlError = validateUrl(form.externalUrl)
     if (urlError) {
       setErrors({ externalUrl: urlError })
       return
     }
-    onSave({
-      title: form.title.trim(),
-      companyName: form.companyName.trim(),
-      city: form.city,
-      trainingType: form.trainingType,
-      majors: form.majors
-        .split(',')
-        .map((m) => m.trim())
-        .filter(Boolean),
-      startDate: fromDateInput(form.startDate),
-      deadline: fromDateInput(form.deadline),
-      externalUrl: form.externalUrl.trim(),
-    })
+    setSaving(true)
+    try {
+      await onSave({
+        title: form.title.trim(),
+        companyName: form.companyName.trim(),
+        city: form.city,
+        trainingType: form.trainingType,
+        majors: form.majors
+          .split(',')
+          .map((m) => m.trim())
+          .filter(Boolean),
+        startDate: fromDateInput(form.startDate),
+        deadline: fromDateInput(form.deadline),
+        externalUrl: form.externalUrl.trim(),
+      })
+    } catch (err) {
+      setErrors(fieldErrors(err))
+      toast.error(err.message)
+    } finally {
+      setSaving(false)
+    }
   }
 
   return (
@@ -57,7 +69,7 @@ export default function ImportEditModal({ item, onClose, onSave }) {
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" form="import-edit-form">
+          <Button type="submit" form="import-edit-form" loading={saving}>
             Save changes
           </Button>
         </>

@@ -1,19 +1,20 @@
 /*
   Screen 5 - Company pending / rejected (FR-A2, FR-AD1)
   Pending: "Waiting for approval", cannot post.
-  Rejected: shows the admin's reason, company can fix its details and resubmit.
+  Rejected: shows the admin's reason, company can fix its details and resubmit (POST /companies/me/resubmit).
+  user / profile come from useAuth(); refresh() reloads them from the server.
 */
 import { useState } from 'react'
 import { Navigate, useNavigate } from 'react-router-dom'
 import { Check, Clock, X } from 'lucide-react'
 import { useAuth } from '../../../context/authContext'
-import { useStore } from '../../../store/useStore'
 import { useToast } from '../../../context/toastContext'
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle'
 import { ACCOUNT_STATUS, CITIES, INDUSTRIES } from '../../../lib/constants'
 import { formatDateTime } from '../../../lib/format'
 import { isValid, required, validateCR } from '../../../lib/validation'
 import { cn } from '../../../lib/cn'
+import { api, fieldErrors } from '../../../lib/api'
 import { Button, Input, Select } from '../../../components/ui'
 import { PATHS } from '../../../routes/paths'
 
@@ -68,13 +69,13 @@ function Steps({ submittedAt }) {
 }
 
 export default function CompanyPendingPage() {
-  const { user, profile, logout } = useAuth()
-  const { db, transaction } = useStore()
+  const { user, profile, logout, refresh } = useAuth()
   const toast = useToast()
   const navigate = useNavigate()
   const [editing, setEditing] = useState(false)
   const [form, setForm] = useState(null)
   const [errors, setErrors] = useState({})
+  const [pending, setPending] = useState(false)
   const rejected = user?.status === ACCOUNT_STATUS.REJECTED
   useDocumentTitle(rejected ? 'Company not approved' : 'Waiting for approval')
 
@@ -88,18 +89,22 @@ export default function CompanyPendingPage() {
   }
 
   const startEdit = () => {
-    setForm({ name: profile.name, crNumber: profile.crNumber, industry: profile.industry, city: profile.city, contactPerson: profile.contactPerson })
+    setForm({
+      name: profile.name,
+      crNumber: profile.crNumber,
+      industry: profile.industry,
+      city: profile.city,
+      contactPerson: profile.contactPerson,
+    })
     setErrors({})
     setEditing(true)
   }
 
-  const resubmit = (e) => {
+  const resubmit = async (e) => {
     e.preventDefault()
     const found = {
       name: required(form.name, 'Company name is required.'),
-      crNumber:
-        validateCR(form.crNumber) ||
-        (db.companies.some((c) => c.id !== profile.id && c.crNumber === form.crNumber.trim()) ? 'This CR number is already registered.' : ''),
+      crNumber: validateCR(form.crNumber),
       industry: required(form.industry, 'Select an industry.'),
       city: required(form.city, 'Select a city.'),
       contactPerson: required(form.contactPerson, 'Contact person is required.'),
@@ -108,14 +113,26 @@ export default function CompanyPendingPage() {
       setErrors(found)
       return
     }
-    const now = new Date().toISOString()
-    transaction((current) => ({
-      ...current,
-      companies: current.companies.map((c) => (c.id === profile.id ? { ...c, ...form, name: form.name.trim(), crNumber: form.crNumber.trim(), submittedAt: now } : c)),
-      accounts: current.accounts.map((a) => (a.id === user.id ? { ...a, name: form.name.trim(), status: ACCOUNT_STATUS.PENDING, rejectReason: '' } : a)),
-    }))
-    setEditing(false)
-    toast.success('Your request was sent again.')
+    setPending(true)
+    try {
+      await api.post('/companies/me/resubmit', form)
+      await refresh()
+      setEditing(false)
+      toast.success('Your request was sent again.')
+    } catch (err) {
+      setErrors(fieldErrors(err))
+      toast.error(err.message)
+    } finally {
+      setPending(false)
+    }
+  }
+
+  // ask the server again: an approval sends the company to its dashboard (see the redirect above)
+  const checkStatus = async () => {
+    setPending(true)
+    await refresh()
+    setPending(false)
+    toast.info('Still waiting for an admin to review your request.')
   }
 
   const field = (key) => ({
@@ -161,7 +178,9 @@ export default function CompanyPendingPage() {
               <Button variant="secondary" onClick={() => setEditing(false)}>
                 Cancel
               </Button>
-              <Button type="submit">Resubmit for approval</Button>
+              <Button type="submit" loading={pending}>
+                Resubmit for approval
+              </Button>
             </div>
           </form>
         ) : (
@@ -185,11 +204,7 @@ export default function CompanyPendingPage() {
                   Edit details and resubmit
                 </Button>
               ) : (
-                <Button
-                  size="lg"
-                  variant="secondary"
-                  onClick={() => toast.info('Still waiting for an admin to review your request.')}
-                >
+                <Button size="lg" variant="secondary" loading={pending} onClick={checkStatus}>
                   Check status
                 </Button>
               )}

@@ -1,4 +1,6 @@
+import { Suspense } from 'react'
 import { Outlet } from 'react-router-dom'
+import Spinner from '../ui/Spinner'
 import Navbar from './Navbar'
 import Footer from './Footer'
 import ScrollToTop from './ScrollToTop'
@@ -17,7 +19,9 @@ export default function AppLayout() {
       <ScrollToTop />
       <Navbar />
       <main className="container-page flex-1 pt-8 sm:pt-12">
-        <Outlet />
+        <Suspense fallback={<div className="grid min-h-[40vh] place-items-center"><Spinner /></div>}>
+          <Outlet />
+        </Suspense>
       </main>
       <Footer />
     </div>

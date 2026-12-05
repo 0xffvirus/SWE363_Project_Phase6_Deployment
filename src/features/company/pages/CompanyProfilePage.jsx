@@ -3,10 +3,10 @@
   Logo, public profile fields, read-only legal fields and contact details.
 */
 import { useState } from 'react'
-import { useStore } from '../../../store/useStore'
 import { useAuth } from '../../../context/authContext'
 import { useToast } from '../../../context/toastContext'
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle'
+import { api, fieldErrors } from '../../../lib/api'
 import { CITIES, INDUSTRIES, RULES } from '../../../lib/constants'
 import { isValid, required, validatePhone, validateUrl } from '../../../lib/validation'
 import { Avatar, Button, Card, FileUpload, Input, PageHeader, Select, Textarea } from '../../../components/ui'
@@ -26,17 +26,17 @@ function formFromProfile(profile) {
 
 export default function CompanyProfilePage() {
   useDocumentTitle('Company profile')
-  const { update } = useStore()
-  const { user, profile } = useAuth()
+  const { user, profile, setProfile } = useAuth()
   const toast = useToast()
 
   const [form, setForm] = useState(() => formFromProfile(profile))
   const [errors, setErrors] = useState({})
+  const [saving, setSaving] = useState(false)
 
   const set = (key) => (event) => setForm((current) => ({ ...current, [key]: event.target.value }))
   const setValue = (key, value) => setForm((current) => ({ ...current, [key]: value }))
 
-  const save = () => {
+  const save = async () => {
     const found = {
       contactPerson: required(form.contactPerson, 'Contact person is required.'),
       phone: validatePhone(form.phone),
@@ -48,17 +48,27 @@ export default function CompanyProfilePage() {
       return
     }
 
-    update('companies', profile.id, {
-      industry: form.industry,
-      city: form.city,
-      size: form.size.trim(),
-      website: form.website.trim(),
-      description: form.description.trim(),
-      contactPerson: form.contactPerson.trim(),
-      phone: form.phone.trim(),
-      logo: form.logo,
-    })
-    toast.success('Profile saved.')
+    setSaving(true)
+    try {
+      const updated = await api.patch('/companies/me', {
+        industry: form.industry,
+        city: form.city,
+        size: form.size.trim(),
+        website: form.website.trim(),
+        description: form.description.trim(),
+        contactPerson: form.contactPerson.trim(),
+        phone: form.phone.trim(),
+        // the logo is up to 2 MB, so only send it when it changed
+        ...(form.logo !== profile.logo ? { logo: form.logo } : {}),
+      })
+      setProfile(updated)
+      toast.success('Profile saved.')
+    } catch (err) {
+      setErrors(fieldErrors(err))
+      toast.error(err.message)
+    } finally {
+      setSaving(false)
+    }
   }
 
   const email = profile?.email ?? user.email
@@ -69,7 +79,7 @@ export default function CompanyProfilePage() {
         eyebrow="Company workspace"
         title="Company profile"
         subtitle="This is what students see on your listings."
-        actions={<Button onClick={save}>Save changes</Button>}
+        actions={<Button onClick={save} loading={saving}>Save changes</Button>}
       />
 
       <div className="grid items-start gap-5 lg:grid-cols-[260px_1fr]">
@@ -166,7 +176,7 @@ export default function CompanyProfilePage() {
           </Card>
 
           <div className="flex justify-end">
-            <Button onClick={save}>Save changes</Button>
+            <Button onClick={save} loading={saving}>Save changes</Button>
           </div>
         </div>
       </div>

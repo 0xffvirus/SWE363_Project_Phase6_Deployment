@@ -9,15 +9,7 @@ import { useAuth } from '../../../context/authContext'
 import { useToast } from '../../../context/toastContext'
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle'
 import { CITIES, INDUSTRIES, MAJORS, UNIVERSITIES } from '../../../lib/constants'
-import {
-  isValid,
-  required,
-  validateConfirm,
-  validateCR,
-  validateEmail,
-  validatePassword,
-  validatePhone,
-} from '../../../lib/validation'
+import { isValid, required, validateConfirm, validateCR, validateEmail, validatePassword, validatePhone } from '../../../lib/validation'
 import { Button, Checkbox, Input, Select, Tabs } from '../../../components/ui'
 import { HOME_BY_ROLE, PATHS } from '../../../routes/paths'
 import AuthHeading from '../components/AuthHeading'
@@ -76,9 +68,11 @@ export default function SignupPage() {
   const [company, setCompany] = useState(EMPTY_COMPANY)
   const [errors, setErrors] = useState({})
   const [companySent, setCompanySent] = useState(null)
+  const [pending, setPending] = useState(false)
   const next = params.get('next')
 
-  if (user) return <Navigate to={HOME_BY_ROLE[user.role]} replace />
+  // a new company is logged in straight away, so show its "request sent" screen before redirecting logged-in users
+  if (user && !companySent) return <Navigate to={HOME_BY_ROLE[user.role]} replace />
 
   const form = tab === 'student' ? student : company
   const setForm = tab === 'student' ? setStudent : setCompany
@@ -98,7 +92,13 @@ export default function SignupPage() {
     setErrors({})
   }
 
-  const submit = (e) => {
+  // server errors name a field when they can (email or CR taken); otherwise toast them
+  const showFailure = (result) => {
+    if (result.field) setErrors({ [result.field]: result.message })
+    else toast.error(result.message)
+  }
+
+  const submit = async (e) => {
     e.preventDefault()
     const found = tab === 'student' ? validateStudent(student) : validateCompany(company)
     if (!isValid(found)) {
@@ -107,20 +107,17 @@ export default function SignupPage() {
       return
     }
 
+    setPending(true)
+    const result = tab === 'student' ? await registerStudent(student) : await registerCompany(company)
+    setPending(false)
+    if (!result.ok) {
+      showFailure(result)
+      return
+    }
     if (tab === 'student') {
-      const result = registerStudent(student)
-      if (!result.ok) {
-        setErrors({ [result.field]: result.message })
-        return
-      }
-      const query = next ? `?next=${encodeURIComponent(next)}` : ''
-      navigate(`${PATHS.checkEmail(result.account.id)}${query}`)
+      const query = next ? `&next=${encodeURIComponent(next)}` : ''
+      navigate(`${PATHS.checkEmail(result.account.email)}${query}`, { state: { verifyToken: result.verifyToken } })
     } else {
-      const result = registerCompany(company)
-      if (!result.ok) {
-        setErrors({ [result.field]: result.message })
-        return
-      }
       setCompanySent(result.account)
     }
   }
@@ -138,7 +135,7 @@ export default function SignupPage() {
           up to 2 business days.
         </p>
         <div className="mt-7 flex flex-col justify-center gap-2 sm:flex-row">
-          <Button to={PATHS.login}>Log in to check status</Button>
+          <Button to={PATHS.companyPending}>Check request status</Button>
           <Button variant="secondary" to={PATHS.home}>
             Back to opportunities
           </Button>
@@ -168,7 +165,14 @@ export default function SignupPage() {
               <Input label="Full name" placeholder="e.g. Nora Alqahtani" autoComplete="name" {...field('name')} />
               <Select label="University" placeholder="Select your university" options={UNIVERSITIES} {...field('university')} />
             </div>
-            <Input label="Email address" type="email" icon={Mail} placeholder="student@university.edu.sa" autoComplete="email" {...field('email')} />
+            <Input
+              label="Email address"
+              type="email"
+              icon={Mail}
+              placeholder="student@university.edu.sa"
+              autoComplete="email"
+              {...field('email')}
+            />
             <Select label="Major" placeholder="Select your major" options={MAJORS} {...field('major')} />
           </>
         ) : (
@@ -177,7 +181,14 @@ export default function SignupPage() {
               <Input label="Company name" placeholder="Registered company name" {...field('companyName')} />
               <Input label="Contact person" placeholder="Full name" {...field('contactPerson')} />
             </div>
-            <Input label="Official email address" type="email" icon={Mail} placeholder="hr@company.sa" autoComplete="email" {...field('email')} />
+            <Input
+              label="Official email address"
+              type="email"
+              icon={Mail}
+              placeholder="hr@company.sa"
+              autoComplete="email"
+              {...field('email')}
+            />
             <Input
               label="Commercial Registration (CR)"
               placeholder="10-digit CR number"
@@ -203,7 +214,14 @@ export default function SignupPage() {
             hint="8+ characters with a letter and a number"
             {...field('password')}
           />
-          <Input label="Confirm password" type="password" icon={Lock} placeholder="Repeat password" autoComplete="new-password" {...field('confirm')} />
+          <Input
+            label="Confirm password"
+            type="password"
+            icon={Lock}
+            placeholder="Repeat password"
+            autoComplete="new-password"
+            {...field('confirm')}
+          />
         </div>
 
         <Checkbox
@@ -216,13 +234,16 @@ export default function SignupPage() {
           label={<TermsLabel />}
         />
 
-        <Button type="submit" size="lg" fullWidth className="mt-1">
+        <Button type="submit" size="lg" fullWidth className="mt-1" loading={pending}>
           {tab === 'student' ? 'Create student account' : 'Create company account'}
         </Button>
 
         <p className="text-center text-sm text-body">
           Already have an account?{' '}
-          <Link to={next ? `${PATHS.login}?next=${encodeURIComponent(next)}` : PATHS.login} className="font-semibold text-primary hover:underline">
+          <Link
+            to={next ? `${PATHS.login}?next=${encodeURIComponent(next)}` : PATHS.login}
+            className="font-semibold text-primary hover:underline"
+          >
             Log in
           </Link>
         </p>

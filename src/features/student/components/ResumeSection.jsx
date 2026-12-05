@@ -1,52 +1,41 @@
 /*
-  Resume upload on the profile page (FR-S1, simulated FR-AI1).
-  Upload -> 'pending' -> after ~2.5 s 'analysed' (or 'unreadable' when the file name contains "scan").
-  While the AI is down the resume stays 'pending' and is analysed as soon as the service is back.
+  Resume upload on the profile page (FR-S1, FR-AI1).
+  The server stores the PDF and sets its analysis status ('analysed', 'pending' or 'unreadable').
 */
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { CheckCircle2, Clock, FileText, Upload } from 'lucide-react'
-import { useStore } from '../../../store/useStore'
+import { useAuth } from '../../../context/authContext'
 import { useToast } from '../../../context/toastContext'
 import { useAiStatus } from '../../../hooks/useAiStatus'
+import { api } from '../../../lib/api'
 import { RULES } from '../../../lib/constants'
 import { formatDate } from '../../../lib/format'
 import { Alert, Button, FileUpload, Spinner } from '../../../components/ui'
 
-const ANALYSIS_MS = 2500
-
 export default function ResumeSection({ profile }) {
-  const { update } = useStore()
+  const { setProfile } = useAuth()
   const toast = useToast()
   const { aiAvailable } = useAiStatus()
   const [replacing, setReplacing] = useState(false)
+  const [uploading, setUploading] = useState(false)
   const resume = profile.resume
 
-  // finish the (fake) analysis of a pending resume when the AI is available
-  const pending = resume?.status === 'pending'
-  const fileName = resume?.fileName
-  const uploadedAt = resume?.uploadedAt
-  useEffect(() => {
-    if (!pending || !aiAvailable) return
-    const timer = setTimeout(() => {
-      const unreadable = /scan/i.test(fileName ?? '')
-      update('students', profile.id, (row) =>
-        row.resume?.uploadedAt === uploadedAt ? { resume: { ...row.resume, status: unreadable ? 'unreadable' : 'analysed' } } : {},
-      )
-      if (unreadable) toast.error("We couldn't read your resume. Try a text-based PDF.")
-      else toast.success('Resume analysed. Your recommendations were refreshed.')
-    }, ANALYSIS_MS)
-    return () => clearTimeout(timer)
-  }, [pending, aiAvailable, fileName, uploadedAt, profile.id, update, toast])
-
-  const onFile = (file, dataUrl) => {
-    update('students', profile.id, {
-      resume: { fileName: file.name, dataUrl, uploadedAt: new Date().toISOString(), status: 'pending' },
-    })
-    setReplacing(false)
-    toast.success(aiAvailable ? 'Resume uploaded. Analysing it now.' : 'Resume uploaded. Analysis is pending.')
+  const onFile = async (file, dataUrl) => {
+    setUploading(true)
+    try {
+      setProfile(await api.put('/students/me/resume', { fileName: file.name, dataUrl }))
+      setReplacing(false)
+      toast.success('Resume uploaded.')
+    } catch (err) {
+      toast.error(err.message)
+    } finally {
+      setUploading(false)
+    }
   }
 
-  const upload = (
+  const upload = uploading ? (
+    <Spinner label="Uploading your resume" />
+  ) : (
     <FileUpload
       accept={['application/pdf']}
       maxSizeMB={RULES.RESUME_MAX_MB}

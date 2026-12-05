@@ -2,11 +2,9 @@
   Pure helpers for the company screens.
   They keep the pages small and are safe to unit test without rendering React.
 */
-import { APP_STATUS, POSTING_STATUS } from '../../../lib/constants.js'
+import { POSTING_STATUS } from '../../../lib/constants.js'
 
 const requiredValue = (value, message) => (String(value ?? '').trim() ? '' : message)
-const countActiveApplicants = (db, listingId) =>
-  db.applications.filter((application) => application.listingId === listingId && application.status !== APP_STATUS.WITHDRAWN).length
 
 export const DURATION_WEEKS = [4, 6, 8, 10, 12, 16, 20, 24, 28]
 
@@ -156,27 +154,6 @@ export function validatePostingForm(form) {
   return errors
 }
 
-export function hasApplications(db, listingId) {
-  return db.applications.some((application) => application.listingId === listingId)
-}
-
-export function postingsForCompany(db, companyId) {
-  return db.listings.filter((listing) => listing.companyId === companyId)
-}
-
-export function companyApplications(db, companyId) {
-  const listingIds = new Set(postingsForCompany(db, companyId).map((listing) => listing.id))
-  return db.applications.filter((application) => listingIds.has(application.listingId))
-}
-
-export function countByStatus(applications) {
-  const counts = Object.fromEntries(Object.values(APP_STATUS).map((status) => [status, 0]))
-  applications.forEach((application) => {
-    if (counts[application.status] !== undefined) counts[application.status] += 1
-  })
-  return counts
-}
-
 export function filterPostings(listings, tab, query = '') {
   const q = query.trim().toLowerCase()
   return listings.filter((listing) => {
@@ -184,58 +161,4 @@ export function filterPostings(listings, tab, query = '') {
     const matchesQuery = !q || `${listing.title} ${listing.city} ${listing.trainingType}`.toLowerCase().includes(q)
     return matchesTab && matchesQuery
   })
-}
-
-export function sortPostings(listings, sort, db) {
-  const rows = [...listings]
-  if (sort === 'deadline') return rows.sort((a, b) => new Date(a.deadline) - new Date(b.deadline))
-  if (sort === 'applicants') {
-    return rows.sort((a, b) => countActiveApplicants(db, b.id) - countActiveApplicants(db, a.id))
-  }
-  return rows.sort((a, b) => new Date(b.postedAt) - new Date(a.postedAt))
-}
-
-export function shortlistedCount(db, listingId) {
-  return db.applications.filter((application) => application.listingId === listingId && application.status === APP_STATUS.SHORT_LISTED).length
-}
-
-export function recentApplicants(db, companyId, limit = 5) {
-  const listingIds = new Set(postingsForCompany(db, companyId).map((listing) => listing.id))
-  return db.applications
-    .filter(
-      (application) =>
-        listingIds.has(application.listingId) && !application.archived && application.status !== APP_STATUS.WITHDRAWN,
-    )
-    .sort((a, b) => new Date(b.appliedAt) - new Date(a.appliedAt))
-    .slice(0, limit)
-}
-
-export function postingPerformance(db, companyId) {
-  const listingIds = new Set(postingsForCompany(db, companyId).map((listing) => listing.id))
-  return postingsForCompany(db, companyId)
-    .map((listing) => ({
-      listing,
-      count: db.applications.filter((application) => application.listingId === listing.id && listingIds.has(application.listingId) && !application.archived).length,
-    }))
-    .sort((a, b) => b.count - a.count)
-}
-
-export function companyStats(db, companyId) {
-  const listings = postingsForCompany(db, companyId)
-  const applications = companyApplications(db, companyId).filter((application) => !application.archived)
-  const counts = countByStatus(applications)
-  const recentlyPosted = listings.filter((listing) => Date.now() - new Date(listing.postedAt).getTime() <= 30 * 24 * 60 * 60 * 1000).length
-  const recentlyApplied = applications.filter((application) => Date.now() - new Date(application.appliedAt).getTime() <= 7 * 24 * 60 * 60 * 1000).length
-  const shortlistedRoles = new Set(
-    applications.filter((application) => application.status === APP_STATUS.SHORT_LISTED).map((application) => application.listingId),
-  ).size
-  return {
-    activePostings: listings.filter((listing) => listing.status === POSTING_STATUS.OPEN).length,
-    totalApplicants: applications.filter((application) => application.status !== APP_STATUS.WITHDRAWN).length,
-    awaitingReview: counts[APP_STATUS.UNDER_REVIEW],
-    shortlisted: counts[APP_STATUS.SHORT_LISTED],
-    recentlyPosted,
-    recentlyApplied,
-    shortlistedRoles,
-  }
 }

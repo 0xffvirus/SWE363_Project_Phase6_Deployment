@@ -1,77 +1,99 @@
 /*
-  FR-A1 step 6: the user clicked the email link -> account becomes Active
-  and they are taken to complete their profile. Links expire after 24 hours.
+  FR-A1 step 6: the user clicked the email link -> the server activates the account
+  and logs them in, and they are taken to complete their profile.
+  The server decides whether the link is still valid (single use).
 */
 import { useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { CheckCircle2, Clock } from 'lucide-react'
+import { CheckCircle2, Clock, Mail } from 'lucide-react'
 import { useAuth } from '../../../context/authContext'
-import { useStore } from '../../../store/useStore'
 import { useToast } from '../../../context/toastContext'
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle'
-import { ACCOUNT_STATUS } from '../../../lib/constants'
-import { Button } from '../../../components/ui'
+import { validateEmail } from '../../../lib/validation'
+import { Button, Input } from '../../../components/ui'
 import { PATHS } from '../../../routes/paths'
-
-const DAY = 24 * 60 * 60 * 1000
 
 export default function VerifyEmailPage() {
   useDocumentTitle('Verify your email')
-  const { accountId } = useParams()
+  const { token } = useParams()
   const [params] = useSearchParams()
   const navigate = useNavigate()
   const toast = useToast()
-  const { verifyEmail } = useAuth()
-  const { db, update } = useStore()
-  const [done, setDone] = useState(false)
+  const { verifyEmail, resendVerification } = useAuth()
+  const [state, setState] = useState('confirm') // confirm | done | invalid
+  const [pending, setPending] = useState(false)
+  const [email, setEmail] = useState('')
+  const [emailError, setEmailError] = useState('')
+  const next = params.get('next')
 
-  const account = db.accounts.find((a) => a.id === accountId)
-  const expired = account?.status === ACCOUNT_STATUS.UNVERIFIED && Date.now() - new Date(account.createdAt).getTime() > DAY
+  // a button, not on page load, so link scanners in mail apps don't use up the token
+  const verify = async () => {
+    setPending(true)
+    const result = await verifyEmail(token)
+    setPending(false)
+    setState(result.ok ? 'done' : 'invalid')
+  }
 
-  if (!account) {
+  const resend = async (e) => {
+    e.preventDefault()
+    const message = validateEmail(email)
+    if (message) {
+      setEmailError(message)
+      return
+    }
+    setPending(true)
+    const verifyToken = await resendVerification(email.trim())
+    setPending(false)
+    toast.success('We sent a new verification link.')
+    navigate(`${PATHS.checkEmail(email.trim())}${next ? `&next=${encodeURIComponent(next)}` : ''}`, { state: { verifyToken } })
+  }
+
+  if (state === 'invalid') {
     return (
-      <Card icon={Clock} tone="warning" title="This link is not valid" text="The account could not be found.">
-        <Button to={PATHS.signup}>Create an account</Button>
+      <Card
+        icon={Clock}
+        tone="warning"
+        title="This link is not valid"
+        text="This link is not valid or was already used. Enter your email to get a new one."
+      >
+        <form onSubmit={resend} noValidate className="flex flex-col gap-3 text-left">
+          <Input
+            label="Email address"
+            type="email"
+            icon={Mail}
+            placeholder="you@example.com"
+            autoComplete="email"
+            value={email}
+            error={emailError}
+            onChange={(e) => {
+              setEmail(e.target.value)
+              setEmailError('')
+            }}
+          />
+          <Button type="submit" loading={pending}>
+            Resend link
+          </Button>
+        </form>
       </Card>
     )
   }
 
-  if (expired) {
+  if (state === 'confirm') {
     return (
-      <Card icon={Clock} tone="warning" title="This link has expired" text="Verification links are valid for 24 hours.">
-        <Button
-          onClick={() => {
-            update('accounts', account.id, { createdAt: new Date().toISOString() })
-            toast.success('We sent a new verification link.')
-            navigate(PATHS.checkEmail(account.id))
-          }}
-        >
-          Resend link
-        </Button>
-      </Card>
-    )
-  }
-
-  if (!done) {
-    return (
-      <Card icon={CheckCircle2} title="Confirm your email" text={`Confirm ${account.email} to activate your account.`}>
-        <Button
-          size="lg"
-          fullWidth
-          onClick={() => {
-            verifyEmail(account.id)
-            setDone(true)
-          }}
-        >
+      <Card icon={CheckCircle2} title="Confirm your email" text="Confirm your email address to activate your account.">
+        <Button size="lg" fullWidth loading={pending} onClick={verify}>
           Verify my email
         </Button>
       </Card>
     )
   }
 
-  const next = params.get('next')
   return (
-    <Card icon={CheckCircle2} title="Your account is ready." text="Complete your profile so companies can learn about you and we can suggest matching training.">
+    <Card
+      icon={CheckCircle2}
+      title="Your account is ready."
+      text="Complete your profile so companies can learn about you and we can suggest matching training."
+    >
       <div className="flex flex-col gap-2">
         <Button size="lg" fullWidth to={PATHS.student.profile}>
           Complete your profile

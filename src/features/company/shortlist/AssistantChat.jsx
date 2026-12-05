@@ -1,20 +1,20 @@
 /*
   Table assistant chat (FR-C7 steps 3-5, FR-AI3, FR-AI5).
-  Saved in the `assistantChats` collection: one row per posting { id: listingId, listingId, messages }.
+  The assistant runs here (assistant.js); the server stores the conversation (/listings/:id/assistant-chat)
+  and the table changes go through `commit` from ShortlistWorkspace.
   Every assistant answer lists what changed, with an Undo button per change.
 */
 import { useEffect, useRef, useState } from 'react'
 import { Check, ShieldCheck } from 'lucide-react'
 import { Alert, Button, Input, Spinner } from '../../../components/ui'
-import { useStore } from '../../../store/useStore'
 import { useToast } from '../../../context/toastContext'
 import { useAiStatus } from '../../../hooks/useAiStatus'
+import { useApi } from '../../../hooks/useApi'
+import { api } from '../../../lib/api'
 import { RULES } from '../../../lib/constants'
-import { makeId } from '../../../lib/ids'
 import { cn } from '../../../lib/cn'
 import { applyActions, runAssistant, undoChange } from './assistant'
 
-const HOUR = 60 * 60 * 1000
 const TYPING_MS = 1000
 
 const EXAMPLES = [
@@ -22,36 +22,6 @@ const EXAMPLES = [
   'Add everyone with GPA above 3.5 to Strong ML background',
   'Why is Reem in Strong ML background?',
 ]
-
-// add a message to the posting's chat (creates the chat row the first time)
-function withMessage(db, listingId, message) {
-  const chats = db.assistantChats ?? []
-  const exists = chats.some((c) => c.id === listingId)
-  return {
-    ...db,
-    assistantChats: exists
-      ? chats.map((c) => (c.id === listingId ? { ...c, messages: [...c.messages, message] } : c))
-      : [{ id: listingId, listingId, messages: [message] }, ...chats],
-  }
-}
-
-function markUndone(db, listingId, messageId, changeId) {
-  return {
-    ...db,
-    assistantChats: (db.assistantChats ?? []).map((c) =>
-      c.id !== listingId
-        ? c
-        : {
-            ...c,
-            messages: c.messages.map((m) =>
-              m.id !== messageId
-                ? m
-                : { ...m, changes: m.changes.map((ch) => (ch.id === changeId ? { ...ch, undone: true } : ch)) },
-            ),
-          },
-    ),
-  }
-}
 
 function AssistantMessage({ message, onUndo }) {
   return (
@@ -82,8 +52,7 @@ function AssistantMessage({ message, onUndo }) {
   )
 }
 
-export default function AssistantChat({ listing, applications, tables }) {
-  const { db, transaction } = useStore()
+export default function AssistantChat({ listing, applications, tables, commit }) {
   const toast = useToast()
   const { aiAvailable } = useAiStatus()
   const [text, setText] = useState('')
@@ -91,13 +60,16 @@ export default function AssistantChat({ listing, applications, tables }) {
   const [typing, setTyping] = useState(false)
   const listRef = useRef(null)
   const timer = useRef(null)
-  const latest = useRef({ applications, tables })
+  const latest = useRef({ applications, tables, commit })
+  const chatPath = `/listings/${listing.id}/assistant-chat`
+  const chat = useApi(chatPath)
 
-  const messages = (db.assistantChats ?? []).find((c) => c.id === listing.id)?.messages ?? []
+  const messages = chat.data?.messages ?? []
+  const addMessage = (message) => chat.setData((cur) => ({ ...cur, messages: [...(cur?.messages ?? []), message] }))
 
   useEffect(() => {
-    latest.current = { applications, tables }
-  }, [applications, tables])
+    latest.current = { applications, tables, commit }
+  }, [applications, tables, commit])
 
   useEffect(() => () => clearTimeout(timer.current), [])
 
@@ -105,7 +77,25 @@ export default function AssistantChat({ listing, applications, tables }) {
     if (listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight
   }, [messages.length, typing])
 
-  const send = (e) => {
+  // the assistant's answer: run it on the latest tables, save the table changes, then store the reply
+  const answer = async (message) => {
+    const { applications: apps, tables: current, commit: save } = latest.current
+    const { reply, actions } = runAssistant(message, { listing, applications: apps, tables: current })
+    let changes = []
+    const ids = actions.length
+      ? await save((db) => {
+          const result = applyActions(db, actions)
+          changes = result.changes
+          return result.db
+        })
+      : {}
+    if (!ids) return // saving failed; commit already showed why
+    // new tables got their id from the server; undo has to point at it
+    changes = changes.map((c) => ({ ...c, undo: { ...c.undo, tableId: ids[c.undo.tableId] ?? c.undo.tableId } }))
+    addMessage(await api.post(`${chatPath}/messages`, { from: 'assistant', text: reply, changes }))
+  }
+
+  const send = async (e) => {
     e.preventDefault()
     const message = text.trim()
     if (!aiAvailable || typing) return
@@ -113,36 +103,38 @@ export default function AssistantChat({ listing, applications, tables }) {
       setError(`Messages must be between ${RULES.CHAT_MIN} and ${RULES.CHAT_MAX} characters.`)
       return
     }
-    const lastHour = messages.filter((m) => m.from === 'company' && Date.now() - new Date(m.at).getTime() < HOUR)
-    if (lastHour.length >= RULES.CHAT_PER_HOUR) {
-      setError('Please wait a few minutes before sending another message.')
+
+    setTyping(true)
+    try {
+      addMessage(await api.post(`${chatPath}/messages`, { from: 'company', text: message })) // 429 after 20 an hour
+    } catch (err) {
+      setError(err.message)
+      setTyping(false)
       return
     }
-
-    transaction((cur) => withMessage(cur, listing.id, { id: makeId('msg'), from: 'company', text: message, at: new Date().toISOString() }))
     setText('')
     setError('')
-    setTyping(true)
 
     timer.current = setTimeout(() => {
-      const { reply, actions } = runAssistant(message, { listing, ...latest.current })
-      const replyId = makeId('msg')
-      transaction((cur) => {
-        const { db: next, changes } = applyActions(cur, actions)
-        return withMessage(next, listing.id, { id: replyId, from: 'assistant', text: reply, at: new Date().toISOString(), changes })
-      })
-      setTyping(false)
+      answer(message)
+        .catch((err) => toast.error(err.message))
+        .finally(() => setTyping(false))
     }, TYPING_MS)
   }
 
-  const undo = (messageId, change) => {
-    const check = undoChange(db, change.undo)
-    if (!check) {
+  const undo = async (messageId, change) => {
+    if (!undoChange({ shortlistTables: tables }, change.undo)) {
       toast.error("This change can't be undone because its table was deleted.")
       return
     }
-    transaction((cur) => markUndone(undoChange(cur, change.undo) ?? cur, listing.id, messageId, change.id))
-    toast.success('Change undone.')
+    if (!(await commit((db) => undoChange(db, change.undo)))) return
+    try {
+      const updated = await api.patch(`${chatPath}/messages/${messageId}/changes/${change.id}`)
+      chat.setData((cur) => ({ ...cur, messages: cur.messages.map((m) => (m.id === messageId ? updated : m)) }))
+      toast.success('Change undone.')
+    } catch (err) {
+      toast.error(err.message)
+    }
   }
 
   return (
@@ -164,7 +156,10 @@ export default function AssistantChat({ listing, applications, tables }) {
           </Alert>
         )}
 
-        {aiAvailable && messages.length === 0 && !typing && (
+        {chat.error && <Alert tone="danger">{chat.error.message}</Alert>}
+        {chat.loading && <Spinner label="Loading the conversation..." />}
+
+        {aiAvailable && chat.data && messages.length === 0 && !typing && (
           <div className="text-xs text-muted">
             <p>Try asking:</p>
             <div className="mt-2 flex flex-wrap gap-2">

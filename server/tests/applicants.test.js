@@ -99,6 +99,16 @@ describe('GET /api/listings/:id/applications/:applicationId (FR-C6)', () => {
     await api.get(`/api/listings/${theirs.id}/applications/${theirApp.id}`).set(other.auth).expect(200)
   })
 
+  test('GET /api/companies/me/applications/:applicationId shows the same view by application id only', async () => {
+    const { me, other, noraApp, theirApp } = await fixtures()
+    const res = await api.get(`/api/companies/me/applications/${noraApp.id}`).set(me.auth).expect(200)
+    assert.equal(res.body.student.name, 'Nora')
+    assert.equal(res.body.questions.length, 2)
+    await api.get(`/api/companies/me/applications/${theirApp.id}`).set(me.auth).expect(404)
+    await api.get(`/api/companies/me/applications/${theirApp.id}`).set(other.auth).expect(200)
+    await api.get('/api/companies/me/applications/not-an-id').set(me.auth).expect(400)
+  })
+
   test('resume download returns the PDF data URL, 404 when there is none', async () => {
     const { me, listing, noraApp, omarApp } = await fixtures()
     const res = await api.get(`/api/listings/${listing.id}/applications/${noraApp.id}/resume`).set(me.auth).expect(200)
