@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { LISTING_SOURCE } from '../utils/constants.js'
 import { objectId, pagination } from './common.js'
 
-// GET /api/listings - same filter names as the front-end (src/lib/search.js EMPTY_FILTERS)
+// GET /api/listings - same filter names as the front-end (EMPTY_FILTERS in src/lib/search.js)
 export const searchQuerySchema = z.object({
   q: z.string().trim().max(100).optional(),
   major: z.string().trim().max(100).optional(),

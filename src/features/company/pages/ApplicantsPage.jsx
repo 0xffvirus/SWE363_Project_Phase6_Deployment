@@ -7,14 +7,14 @@
 import { useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { ChevronRight, Users } from 'lucide-react'
-import { useStore } from '../../../store/useStore'
-import { useAuth } from '../../../context/authContext'
+import { useApi } from '../../../hooks/useApi'
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle'
-import { getApplicationsForListing, getListing, getStudent } from '../../../store/selectors'
 import { APP_STATUS, APP_STATUS_LIST, POSTING_STATUS } from '../../../lib/constants'
 import { formatDate } from '../../../lib/format'
 import { PATHS } from '../../../routes/paths'
 import { Avatar, Badge, Button, Card, EmptyState, PageHeader, Select, StatusBadge, Table, Td, Th, Tabs } from '../../../components/ui'
+import { LoadError, Loading } from '../components/RequestState'
+import { useOwnListing } from '../hooks/useOwnListing'
 import ShortlistWorkspace from '../shortlist/ShortlistWorkspace'
 
 const postingTone = {
@@ -31,16 +31,24 @@ const SORT_OPTIONS = [
 export default function ApplicantsPage() {
   const { listingId } = useParams()
   const navigate = useNavigate()
-  const { db } = useStore()
-  const { user } = useAuth()
   const [tab, setTab] = useState('all')
   const [sort, setSort] = useState('date')
+  const own = useOwnListing(listingId)
+  const listing = own.listing
+  // every application of the posting (archived ones left out by the server), each with its student
+  const apps = useApi(listing ? `/listings/${listing.id}/applications` : null)
+  useDocumentTitle(listing?.title ?? 'Applicants')
 
-  const listing = getListing(db, listingId)
-  const canView = Boolean(listing && listing.companyId === user.id)
-  useDocumentTitle(canView ? listing.title : 'Applicants')
+  const error = own.error ?? apps.error
+  // after approving a shortlist the posting and the statuses both change
+  const reload = () => {
+    own.reload()
+    apps.reload()
+  }
 
-  if (!canView) {
+  if (error) return <LoadError error={error} onRetry={reload} />
+  if (own.loading || (listing && !apps.data)) return <Loading />
+  if (!listing) {
     return (
       <div className="rounded-xl border border-line bg-white">
         <EmptyState
@@ -53,13 +61,10 @@ export default function ApplicantsPage() {
     )
   }
 
-  const applications = getApplicationsForListing(db, listingId).map((application) => ({
-    ...application,
-    student: getStudent(db, application.studentId),
-  }))
+  const applications = apps.data.data
   const workspaceMode = listing.status === POSTING_STATUS.CLOSED && !listing.shortlistApprovedAt
 
-  const visibleApplications = applications.filter((application) => !application.archived)
+  const visibleApplications = applications
   const statuses = APP_STATUS_LIST.filter((status) => visibleApplications.some((application) => application.status === status))
   const tabs = [
     { value: 'all', label: 'All', count: visibleApplications.length },
@@ -173,7 +178,7 @@ export default function ApplicantsPage() {
         </Card>
       )}
 
-      <ShortlistWorkspace listing={listing} applications={applications} />
+      <ShortlistWorkspace listing={listing} applications={applications} onChange={reload} />
     </div>
   )
 }

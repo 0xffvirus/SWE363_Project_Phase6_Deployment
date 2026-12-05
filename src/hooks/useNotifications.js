@@ -1,27 +1,38 @@
-import { useCallback, useMemo } from 'react'
+import { useCallback, useEffect } from 'react'
 import { useAuth } from '../context/authContext'
-import { useStore } from '../store/useStore'
-import { getNotificationsFor } from '../store/selectors'
+import { useApi } from './useApi'
+import { api } from '../lib/api'
+
+const POLL_MS = 60 * 1000
 
 /**
- * Notifications of the logged-in user (FR-S10). Used by the bell in the navbar
- * and by the full notifications page.
+ * Notifications of the logged-in user (FR-S10), newest first. Used by the bell in the navbar
+ * and by the full notifications page. Checks the server again every minute.
  *
- *   const { items, unreadCount, markRead, markAllRead } = useNotifications()
+ *   const { items, unreadCount, loading, error, markRead, markAllRead } = useNotifications()
  */
 export function useNotifications() {
   const { user } = useAuth()
-  const { db, update, setCollection } = useStore()
+  const { data, loading, error, reload, setData } = useApi(user ? '/notifications' : null, { limit: 100 })
 
-  const items = useMemo(() => (user ? getNotificationsFor(db, user.id) : []), [db, user])
-  const unreadCount = items.filter((n) => !n.read).length
+  useEffect(() => {
+    if (!user) return
+    const timer = setInterval(reload, POLL_MS)
+    return () => clearInterval(timer)
+  }, [reload, user])
 
-  const markRead = useCallback((id) => update('notifications', id, { read: true }), [update])
+  const markRead = useCallback(
+    (id) => {
+      setData((d) => d && { ...d, data: d.data.map((n) => (n.id === id ? { ...n, read: true } : n)), unreadCount: Math.max(0, d.unreadCount - 1) })
+      api.patch(`/notifications/${id}/read`).catch(reload)
+    },
+    [reload, setData],
+  )
 
   const markAllRead = useCallback(() => {
-    if (!user) return
-    setCollection('notifications', (rows) => rows.map((n) => (n.userId === user.id ? { ...n, read: true } : n)))
-  }, [setCollection, user])
+    setData((d) => d && { ...d, data: d.data.map((n) => ({ ...n, read: true })), unreadCount: 0 })
+    api.post('/notifications/read-all').catch(reload)
+  }, [reload, setData])
 
-  return { items, unreadCount, markRead, markAllRead }
+  return { items: data?.data ?? [], unreadCount: data?.unreadCount ?? 0, loading, error, markRead, markAllRead, reload }
 }

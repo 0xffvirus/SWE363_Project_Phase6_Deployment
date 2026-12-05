@@ -7,15 +7,15 @@
 import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft, CheckCircle2, CircleCheck, FileText } from 'lucide-react'
-import { useStore } from '../../../store/useStore'
-import { getListing, getListingCompany, getStudentApplication, isListingOpen } from '../../../store/selectors'
 import { useAuth } from '../../../context/authContext'
 import { useToast } from '../../../context/toastContext'
+import { useApi } from '../../../hooks/useApi'
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle'
-import { APP_STATUS, LISTING_SOURCE } from '../../../lib/constants'
-import { makeId } from '../../../lib/ids'
+import { api, fieldErrors } from '../../../lib/api'
+import { LISTING_SOURCE } from '../../../lib/constants'
+import { isListingOpen, listingCompany } from '../../../lib/format'
 import { PATHS } from '../../../routes/paths'
-import { Alert, Button, ConfirmDialog, EmptyState, Select, StatusBadge, Textarea } from '../../../components/ui'
+import { Alert, Button, ConfirmDialog, EmptyState, Select, Spinner, StatusBadge, Textarea } from '../../../components/ui'
 
 const RESUME_STATUS_TEXT = {
   analysed: 'Resume analysed',
@@ -65,16 +65,17 @@ function BlockedState({ listing, title, message, action }) {
 
 export default function ApplyPage() {
   const { listingId } = useParams()
-  const { db, insert } = useStore()
-  const { user, profile } = useAuth()
+  const { profile } = useAuth()
   const toast = useToast()
 
-  const listing = getListing(db, listingId)
+  const { data: listing, error, loading } = useApi(`/listings/${listingId}`)
+  const { data: mine, error: mineError, loading: mineLoading } = useApi('/applications')
   useDocumentTitle(listing ? `Apply - ${listing.title}` : 'Apply')
 
   const [answers, setAnswers] = useState({})
   const [errors, setErrors] = useState({})
   const [confirmOpen, setConfirmOpen] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
   const [submitted, setSubmitted] = useState(false)
 
   // ---- success state (checked first: after submitting, the application exists) ----
@@ -100,7 +101,26 @@ export default function ApplyPage() {
     )
   }
 
-  // ---- checks before showing the form ----
+  if (loading || mineLoading) {
+    return (
+      <Shell>
+        <Spinner label="Loading" />
+      </Shell>
+    )
+  }
+
+  const loadError = (error?.status !== 404 && error) || mineError
+  if (loadError) {
+    return (
+      <Shell>
+        <Alert tone="danger" title="Could not load this posting">
+          {loadError.message}
+        </Alert>
+      </Shell>
+    )
+  }
+
+  // ---- checks before showing the form (the server runs them again when submitting) ----
   if (!listing || listing.source === LISTING_SOURCE.EXTERNAL) {
     return (
       <BlockedState
@@ -116,7 +136,7 @@ export default function ApplyPage() {
     )
   }
 
-  const existing = getStudentApplication(db, user.id, listing.id)
+  const existing = mine.data.find((a) => a.listingId === listing.id)
   if (existing) {
     return (
       <BlockedState
@@ -143,8 +163,7 @@ export default function ApplyPage() {
     )
   }
 
-  const company = getListingCompany(db, listing)
-  const companyName = company?.name ?? ''
+  const companyName = listingCompany(listing).name
   const missing = [
     !profile.university && 'university',
     !profile.major && 'major',
@@ -166,22 +185,21 @@ export default function ApplyPage() {
     setConfirmOpen(true)
   }
 
-  const submit = () => {
-    const now = new Date().toISOString()
+  const submit = async () => {
     const cleanAnswers = Object.fromEntries(Object.entries(answers).map(([k, v]) => [k, String(v).trim()]).filter(([, v]) => v))
-    insert('applications', {
-      id: makeId('app'),
-      listingId: listing.id,
-      studentId: user.id,
-      status: APP_STATUS.APPLIED,
-      appliedAt: now,
-      answers: cleanAnswers,
-      history: [{ status: APP_STATUS.APPLIED, at: now, note: '' }],
-      external: false,
-    })
     setConfirmOpen(false)
-    setSubmitted(true)
-    toast.success('Application submitted.')
+    setSubmitting(true)
+    try {
+      await api.post('/applications', { listingId: listing.id, answers: cleanAnswers })
+      setSubmitted(true)
+      toast.success('Application submitted.')
+    } catch (err) {
+      // answer errors come back as "answers.<questionId>"
+      setErrors(Object.fromEntries(Object.entries(fieldErrors(err)).map(([field, message]) => [field.replace(/^answers\./, ''), message])))
+      toast.error(err.message)
+    } finally {
+      setSubmitting(false)
+    }
   }
 
   const gpa = profile.gpa != null && profile.gpa !== '' ? `${profile.gpa} / ${Number(profile.gpaScale ?? 4).toFixed(1)}` : '-'
@@ -281,7 +299,7 @@ export default function ApplyPage() {
             <Button variant="secondary" to={PATHS.listing(listing.id)}>
               Cancel
             </Button>
-            <Button onClick={review} disabled={missing.length > 0}>
+            <Button onClick={review} disabled={missing.length > 0 || submitting}>
               Review &amp; submit
             </Button>
           </div>

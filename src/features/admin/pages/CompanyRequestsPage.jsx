@@ -18,22 +18,18 @@ import {
   Td,
   Th,
 } from '../../../components/ui'
-import { useStore } from '../../../store/useStore'
-import { useAuth } from '../../../context/authContext'
 import { useToast } from '../../../context/toastContext'
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle'
-import { addAuditLog, addNotification } from '../../../store/actions'
-import { getCompany } from '../../../store/selectors'
-import { ACCOUNT_STATUS, ROLES } from '../../../lib/constants'
+import { useApi } from '../../../hooks/useApi'
+import { api } from '../../../lib/api'
 import { formatDate } from '../../../lib/format'
-import { PATHS } from '../../../routes/paths'
 import StatChip from '../components/StatChip'
 import DetailList from '../components/DetailList'
-import { isThisMonth, patchRow } from '../adminUtils'
+import LoadState from '../components/LoadState'
 
 const CHECKS = ['Company name matches CR', 'CR is active and valid', 'Contact email domain verified']
 
-function RequestDrawer({ request, onClose, onApprove, onReject }) {
+function RequestDrawer({ request, busy, onClose, onApprove, onReject }) {
   const [checks, setChecks] = useState([false, false, false])
   const [docOpen, setDocOpen] = useState(false)
   const { company } = request
@@ -44,10 +40,10 @@ function RequestDrawer({ request, onClose, onApprove, onReject }) {
       onClose={onClose}
       footer={
         <>
-          <Button className="flex-1" onClick={onApprove}>
+          <Button className="flex-1" loading={busy} onClick={onApprove}>
             Approve company
           </Button>
-          <Button className="flex-1" variant="danger" onClick={onReject}>
+          <Button className="flex-1" variant="danger" disabled={busy} onClick={onReject}>
             Reject request
           </Button>
         </>
@@ -112,65 +108,36 @@ function RequestDrawer({ request, onClose, onApprove, onReject }) {
 
 export default function CompanyRequestsPage() {
   useDocumentTitle('Company requests')
-  const { db, transaction } = useStore()
-  const { user } = useAuth()
+  const { data, error, loading, reload } = useApi('/admin/company-requests')
   const toast = useToast()
   const [selectedId, setSelectedId] = useState(null)
   const [rejecting, setRejecting] = useState(false)
+  const [busy, setBusy] = useState(false)
 
-  const companyAccounts = db.accounts.filter((a) => a.role === ROLES.COMPANY)
-  const requests = companyAccounts
-    .filter((a) => a.status === ACCOUNT_STATUS.PENDING)
-    .map((account) => ({ account, company: getCompany(db, account.id) }))
-    .filter((r) => r.company)
-    .sort((a, b) => new Date(b.company.submittedAt ?? 0) - new Date(a.company.submittedAt ?? 0))
-
-  const decidedThisMonth = (status) =>
-    companyAccounts.filter((a) => a.status === status && isThisMonth(a.reviewedAt ?? a.createdAt)).length
-
+  const requests = data?.data ?? []
+  const summary = data?.summary ?? {}
   const selected = requests.find((r) => r.account.id === selectedId) ?? null
 
-  const approve = () => {
-    const { company } = selected
-    transaction((cur) => {
-      let next = patchRow(cur, 'accounts', company.id, {
-        status: ACCOUNT_STATUS.ACTIVE,
-        rejectReason: '',
-        reviewedAt: new Date().toISOString(),
-      })
-      next = addNotification(next, {
-        userId: company.id,
-        type: 'system',
-        title: 'Your company was approved',
-        message: `${company.name} can now post training opportunities on InternConnect.`,
-        link: PATHS.company.dashboard,
-      })
-      return addAuditLog(next, { action: 'Company approved', by: user?.name ?? 'Admin', details: company.name })
-    })
-    setSelectedId(null)
-    toast.success('Company approved.')
+  // approve / reject on the server (it notifies the company and writes the audit log), then refresh the list
+  const decide = async (action, body, message) => {
+    setBusy(true)
+    try {
+      await api.post(`/admin/company-requests/${selected.company.id}/${action}`, body)
+      setSelectedId(null)
+      toast.success(message)
+      reload()
+    } catch (err) {
+      toast.error(err.message)
+    } finally {
+      setBusy(false)
+    }
   }
 
+  const approve = () => decide('approve', undefined, 'Company approved.')
+
   const reject = (reason) => {
-    const { company } = selected
-    transaction((cur) => {
-      let next = patchRow(cur, 'accounts', company.id, {
-        status: ACCOUNT_STATUS.REJECTED,
-        rejectReason: reason,
-        reviewedAt: new Date().toISOString(),
-      })
-      next = addNotification(next, {
-        userId: company.id,
-        type: 'system',
-        title: 'Your company registration was not approved',
-        message: reason,
-        link: PATHS.companyPending,
-      })
-      return addAuditLog(next, { action: 'Company rejected', by: user?.name ?? 'Admin', details: `${company.name} - ${reason}` })
-    })
     setRejecting(false)
-    setSelectedId(null)
-    toast.success('Company request rejected.')
+    decide('reject', { reason }, 'Company request rejected.')
   }
 
   return (
@@ -178,68 +145,67 @@ export default function CompanyRequestsPage() {
       <PageHeader eyebrow="Admin console" title="Company requests" subtitle="Review and verify company registrations." />
 
       <div className="mb-5 flex flex-wrap gap-3">
-        <StatChip value={requests.length} label="Pending review" />
-        <StatChip value={decidedThisMonth(ACCOUNT_STATUS.ACTIVE)} label="Approved this month" />
-        <StatChip value={decidedThisMonth(ACCOUNT_STATUS.REJECTED)} label="Rejected this month" />
+        <StatChip value={summary.pending ?? '-'} label="Pending review" />
+        <StatChip value={summary.approvedThisMonth ?? '-'} label="Approved this month" />
+        <StatChip value={summary.rejectedThisMonth ?? '-'} label="Rejected this month" />
       </div>
 
-      {requests.length === 0 ? (
-        <div className="rounded-xl border border-line bg-white">
-          <EmptyState icon={Building2} title="No pending requests" message="New company registrations will appear here." />
-        </div>
-      ) : (
-        <Table>
-          <thead>
-            <tr>
-              <Th>Company</Th>
-              <Th>Industry</Th>
-              <Th>City</Th>
-              <Th>CR number</Th>
-              <Th>Submitted</Th>
-              <Th>
-                <span className="sr-only">Open</span>
-              </Th>
-            </tr>
-          </thead>
-          <tbody>
-            {requests.map(({ account, company }) => (
-              <tr
-                key={account.id}
-                onClick={() => setSelectedId(account.id)}
-                className="cursor-pointer hover:bg-canvas/60"
-              >
-                <Td>
-                  <div className="flex items-center gap-3">
-                    <Avatar name={company.name} src={company.logo} />
-                    <button
-                      type="button"
-                      className="text-left text-[13px] font-semibold text-ink hover:text-primary"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        setSelectedId(account.id)
-                      }}
-                    >
-                      {company.name}
-                    </button>
-                  </div>
-                </Td>
-                <Td className="text-[13px]">{company.industry}</Td>
-                <Td className="text-[13px]">{company.city}</Td>
-                <Td className="text-[13px]">{company.crNumber}</Td>
-                <Td className="text-[13px] whitespace-nowrap">{formatDate(company.submittedAt ?? account.createdAt)}</Td>
-                <Td className="w-10 text-muted">
-                  <ChevronRight className="size-4" />
-                </Td>
+      <LoadState loading={loading} error={error} onRetry={reload}>
+        {requests.length === 0 ? (
+          <div className="rounded-xl border border-line bg-white">
+            <EmptyState icon={Building2} title="No pending requests" message="New company registrations will appear here." />
+          </div>
+        ) : (
+          <Table>
+            <thead>
+              <tr>
+                <Th>Company</Th>
+                <Th>Industry</Th>
+                <Th>City</Th>
+                <Th>CR number</Th>
+                <Th>Submitted</Th>
+                <Th>
+                  <span className="sr-only">Open</span>
+                </Th>
               </tr>
-            ))}
-          </tbody>
-        </Table>
-      )}
+            </thead>
+            <tbody>
+              {requests.map(({ account, company }) => (
+                <tr key={account.id} onClick={() => setSelectedId(account.id)} className="cursor-pointer hover:bg-canvas/60">
+                  <Td>
+                    <div className="flex items-center gap-3">
+                      <Avatar name={company.name} src={company.logo} />
+                      <button
+                        type="button"
+                        className="text-left text-[13px] font-semibold text-ink hover:text-primary"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          setSelectedId(account.id)
+                        }}
+                      >
+                        {company.name}
+                      </button>
+                    </div>
+                  </Td>
+                  <Td className="text-[13px]">{company.industry}</Td>
+                  <Td className="text-[13px]">{company.city}</Td>
+                  <Td className="text-[13px]">{company.crNumber}</Td>
+                  <Td className="text-[13px] whitespace-nowrap">{formatDate(company.submittedAt ?? account.createdAt)}</Td>
+                  <Td className="w-10 text-muted">
+                    <ChevronRight className="size-4" />
+                  </Td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        )}
+      </LoadState>
 
       {selected && (
         <RequestDrawer
           key={selected.account.id}
           request={selected}
+          busy={busy}
           onClose={() => setSelectedId(null)}
           onApprove={approve}
           onReject={() => setRejecting(true)}

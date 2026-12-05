@@ -6,25 +6,23 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Search, SearchX, SlidersHorizontal } from 'lucide-react'
-import { useStore } from '../../../store/useStore'
-import { companyNameOf, getListingCompany, getOpenListings } from '../../../store/selectors'
 import { useAuth } from '../../../context/authContext'
+import { useApi } from '../../../hooks/useApi'
 import { useSavedListings } from '../../../hooks/useSavedListings'
 import { useListingFilters } from '../../../hooks/useListingFilters'
 import { useAiStatus } from '../../../hooks/useAiStatus'
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle'
 import { SORT_OPTIONS } from '../../../lib/constants'
-import { EMPTY_FILTERS, searchListings } from '../../../lib/search'
-import { scoreListing } from '../../../lib/match'
+import { EMPTY_FILTERS } from '../../../lib/search'
+import { listingCompany } from '../../../lib/format'
 import { cn } from '../../../lib/cn'
 import { PATHS } from '../../../routes/paths'
-import { Alert, Button, EmptyState, Input, PageHeader, Select } from '../../../components/ui'
+import { Alert, Button, EmptyState, Input, PageHeader, Select, Spinner } from '../../../components/ui'
 import FilterSidebar from '../components/FilterSidebar'
 import SearchResultRow from '../components/SearchResultRow'
 
 export default function SearchPage() {
   useDocumentTitle('Find opportunities')
-  const { db } = useStore()
   const { profile } = useAuth()
   const { isSaved, toggleSave } = useSavedListings()
   const { aiAvailable } = useAiStatus()
@@ -33,17 +31,22 @@ export default function SearchPage() {
 
   const hasResume = Boolean(profile?.resume)
   const bestWithoutResume = sort === 'best' && !hasResume
-  const effectiveSort = bestWithoutResume ? 'newest' : sort
+  const bestMatch = sort === 'best' && hasResume
 
-  const { results, keywordCount } = searchListings(getOpenListings(db), filters, {
-    companyNameOf: (l) => companyNameOf(db, l),
-    sort: effectiveSort,
-    scoreOf: (l) => scoreListing(profile, l),
-  })
+  // "best match" = the server's search (newest first) reordered by the server's recommendations
+  const { data, error } = useApi('/listings', { ...filters, sort: sort === 'deadline' ? 'deadline' : 'newest', limit: 100 })
+  const { data: recs } = useApi(bestMatch ? '/students/me/recommendations' : null)
 
-  // FR-AI5 / FR-AI6: without the AI only the keyword part of the search works
+  // keep showing the last results while the next search loads, so typing doesn't flash a spinner
+  const [last, setLast] = useState(data)
+  if (data && data !== last) setLast(data)
+
+  const rank = new Map((recs?.data ?? []).map((r, i) => [r.listing.id, i]))
+  const results = last?.data ?? []
+  const shown = bestMatch ? [...results].sort((a, b) => (rank.get(a.id) ?? rank.size) - (rank.get(b.id) ?? rank.size)) : results
+
+  // FR-AI5 / FR-AI6: without the AI only keyword search works (the server search is keyword based)
   const keywordOnly = !aiAvailable && filters.q.trim() !== ''
-  const shown = keywordOnly ? results.slice(0, keywordCount) : results
 
   return (
     <div className="pb-4">
@@ -107,12 +110,18 @@ export default function SearchPage() {
         <section className="min-w-0">
           <div className="mb-3 flex items-center justify-between text-xs">
             <p className="font-semibold text-ink">
-              {shown.length} {shown.length === 1 ? 'opportunity' : 'opportunities'}
+              {last && `${last.total} ${last.total === 1 ? 'opportunity' : 'opportunities'}`}
             </p>
             <p className="text-muted">Updated today</p>
           </div>
 
-          {shown.length === 0 ? (
+          {error ? (
+            <Alert tone="danger" title="Could not load opportunities">
+              {error.message}
+            </Alert>
+          ) : !last ? (
+            <Spinner label="Loading opportunities" />
+          ) : shown.length === 0 ? (
             <div className="rounded-xl border border-line bg-white">
               <EmptyState
                 icon={SearchX}
@@ -124,13 +133,11 @@ export default function SearchPage() {
           ) : (
             <div className="flex flex-col gap-3">
               {shown.map((listing) => {
-                const company = getListingCompany(db, listing)
                 return (
                   <SearchResultRow
                     key={listing.id}
                     listing={listing}
-                    companyName={company?.name ?? ''}
-                    companyLogo={company?.logo}
+                    companyName={listingCompany(listing).name}
                     saved={isSaved(listing.id)}
                     onToggleSave={() => toggleSave(listing.id)}
                   />

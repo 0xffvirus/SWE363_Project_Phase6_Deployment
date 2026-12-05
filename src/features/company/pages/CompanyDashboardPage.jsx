@@ -4,14 +4,13 @@
 */
 import { Link } from 'react-router-dom'
 import { Briefcase, Check, ChevronRight, Clock, Plus, User } from 'lucide-react'
-import { useStore } from '../../../store/useStore'
 import { useAuth } from '../../../context/authContext'
+import { useApi } from '../../../hooks/useApi'
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle'
-import { getListing, getStudent } from '../../../store/selectors'
 import { PATHS } from '../../../routes/paths'
 import { Avatar, Button, Card, EmptyState, PageHeader, StatCard } from '../../../components/ui'
 import PostingsTable from '../components/PostingsTable'
-import { companyStats, postingPerformance, postingsForCompany, recentApplicants } from '../utils/postings'
+import { LoadError, Loading } from '../components/RequestState'
 
 function CardLink({ to, children }) {
   return (
@@ -23,15 +22,11 @@ function CardLink({ to, children }) {
 
 export default function CompanyDashboardPage() {
   useDocumentTitle('Dashboard')
-  const { db } = useStore()
   const { user, profile } = useAuth()
+  const { data, error, reload } = useApi('/companies/me/dashboard')
 
-  const listings = postingsForCompany(db, user.id)
-  const stats = companyStats(db, user.id)
-  const applicants = recentApplicants(db, user.id)
-  const performance = postingPerformance(db, user.id)
+  const { stats, recentApplicants: applicants = [], performance = [], latestPostings = [] } = data ?? {}
   const maxApplications = Math.max(1, ...performance.map((row) => row.count))
-  const latestPostings = [...listings].sort((a, b) => new Date(b.postedAt) - new Date(a.postedAt)).slice(0, 5)
 
   return (
     <div className="pb-4">
@@ -46,7 +41,11 @@ export default function CompanyDashboardPage() {
         }
       />
 
-      {listings.length === 0 ? (
+      {error ? (
+        <LoadError error={error} onRetry={reload} />
+      ) : !data ? (
+        <Loading />
+      ) : latestPostings.length === 0 ? (
         <div className="rounded-xl border border-line bg-white">
           <EmptyState
             icon={Briefcase}
@@ -99,8 +98,7 @@ export default function CompanyDashboardPage() {
               ) : (
                 <ul>
                   {applicants.map((application) => {
-                    const student = getStudent(db, application.studentId)
-                    const listing = getListing(db, application.listingId)
+                    const { student, listing } = application
                     if (!student || !listing) return null
                     return (
                       <li key={application.id} className="border-t border-line first:border-0">
@@ -157,7 +155,7 @@ export default function CompanyDashboardPage() {
             subtitle="Your currently published opportunities"
             action={<CardLink to={PATHS.company.postings}>View all postings</CardLink>}
           >
-            <PostingsTable listings={latestPostings} db={db} />
+            <PostingsTable listings={latestPostings} onChange={reload} />
           </Card>
         </>
       )}

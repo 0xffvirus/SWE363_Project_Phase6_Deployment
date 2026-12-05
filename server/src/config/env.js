@@ -21,5 +21,7 @@ export const env = {
   jwtExpiresIn: process.env.JWT_EXPIRES_IN ?? '1d',
   // no email service yet: return one-time tokens in responses so flows can be tried locally. Opt-in, never in production.
   exposeDevTokens: process.env.EXPOSE_DEV_TOKENS === 'true' && nodeEnv !== 'production',
+  // live demo without email: return only the verify-email token (proves nothing about the inbox, grants no access). Never the reset token.
+  demoVerifyLinks: process.env.DEMO_VERIFY_LINKS === 'true',
   clientOrigins: (process.env.CLIENT_ORIGIN ?? 'http://localhost:5173').split(',').map((o) => o.trim()),
 }

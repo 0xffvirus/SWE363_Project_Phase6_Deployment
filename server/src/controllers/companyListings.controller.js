@@ -108,6 +108,14 @@ export async function getApplicant(req, res) {
   })
 }
 
+// GET /api/companies/me/applications/:applicationId (FR-C6) - the same view when only the application id is known
+export async function getMyApplicant(req, res) {
+  const application = await Application.findById(req.params.applicationId).select('listingId').lean()
+  if (!application) throw notFound('Application')
+  req.params = { ...req.params, id: String(application.listingId) } // ownListing() then checks it is this company's
+  return getApplicant(req, res)
+}
+
 // GET /api/listings/:id/applications/:applicationId/resume (FR-C6) - the PDF data URL for the viewer
 export async function getApplicantResume(req, res) {
   const { application } = await ownApplication(req)

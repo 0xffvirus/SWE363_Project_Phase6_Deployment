@@ -180,6 +180,27 @@ describe('users (FR-AD2)', () => {
     assert.equal(after.get(removed.id).status, 'removed', 'postings removed before the suspension stay removed')
   })
 
+  test('one user with its profile and activity count (the drawer); admins and unknown ids are 404', async () => {
+    const student = await createUser('student', { account: { name: 'Nora' } })
+    const { account, profile: company } = await createUser('company')
+    const listing = await createListing(company)
+    await createListing(company)
+    await Application.create({ listingId: listing._id, studentId: student.account._id })
+
+    const s = await api.get(`/api/admin/users/${student.account.id}`).set(admin.auth).expect(200)
+    assert.equal(s.body.account.name, 'Nora')
+    assert.equal(s.body.profile.major, 'Software Engineering')
+    assert.equal(s.body.applications, 1)
+
+    const c = await api.get(`/api/admin/users/${account.id}`).set(admin.auth).expect(200)
+    assert.equal(c.body.profile.crNumber, company.crNumber)
+    assert.equal(c.body.postings, 2)
+
+    await api.get(`/api/admin/users/${admin.account.id}`).set(admin.auth).expect(404)
+    await api.get(`/api/admin/users/${missingId}`).set(admin.auth).expect(404)
+    await api.get(`/api/admin/users/${account.id}`).set(student.auth).expect(403)
+  })
+
   test('admins cannot be suspended (including yourself); unknown ids are 404', async () => {
     const other = await createUser('admin')
     await api.post(`/api/admin/users/${admin.account.id}/suspend`).set(admin.auth).send({ reason: 'x' }).expect(403)

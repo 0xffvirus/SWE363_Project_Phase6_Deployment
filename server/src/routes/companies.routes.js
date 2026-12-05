@@ -1,8 +1,10 @@
 import { Router } from 'express'
+import { z } from 'zod'
 import * as companies from '../controllers/companies.controller.js'
+import { getMyApplicant } from '../controllers/companyListings.controller.js'
 import { requireActive, requireAuth, requireRole } from '../middleware/auth.js'
 import { validate } from '../middleware/validate.js'
-import { idParam } from '../validators/common.js'
+import { idParam, objectId } from '../validators/common.js'
 import { myApplicationsQuerySchema, myListingsQuerySchema, resubmitSchema, updateProfileSchema } from '../validators/company.validators.js'
 
 const router = Router()
@@ -16,6 +18,7 @@ router.post('/me/resubmit', company, validate({ body: resubmitSchema }), compani
 router.get('/me/listings', activeCompany, validate({ query: myListingsQuerySchema }), companies.myListings)
 router.get('/me/dashboard', activeCompany, companies.dashboard)
 router.get('/me/applications', activeCompany, validate({ query: myApplicationsQuerySchema }), companies.myApplications)
+router.get('/me/applications/:applicationId', activeCompany, validate({ params: z.object({ applicationId: objectId }) }), getMyApplicant)
 router.get('/:id', validate({ params: idParam }), companies.getPublicProfile)
 router.get('/:id/logo', validate({ params: idParam }), companies.getLogo)
 

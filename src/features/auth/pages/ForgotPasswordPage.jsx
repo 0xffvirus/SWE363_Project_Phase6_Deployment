@@ -1,6 +1,7 @@
 /*
   Screen 4b - Forgot password (FR-A4 step 1)
   Same message whether or not the email exists. The reset link is valid for 30 minutes.
+  The demo "Open reset link" button only shows when the server hands back the token (local dev).
 */
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -17,19 +18,24 @@ export default function ForgotPasswordPage() {
   const { requestPasswordReset } = useAuth()
   const [email, setEmail] = useState('')
   const [error, setError] = useState('')
+  const [sent, setSent] = useState(false)
   const [token, setToken] = useState(null)
+  const [pending, setPending] = useState(false)
 
-  const submit = (e) => {
+  const submit = async (e) => {
     e.preventDefault()
     const message = validateEmail(email)
     if (message) {
       setError(message)
       return
     }
-    setToken(requestPasswordReset(email))
+    setPending(true)
+    setToken(await requestPasswordReset(email.trim()))
+    setPending(false)
+    setSent(true)
   }
 
-  if (token) {
+  if (sent) {
     return (
       <>
         <AuthHeading title="Check your inbox" subtitle="If this email is registered, we've sent a reset link." />
@@ -38,16 +44,20 @@ export default function ForgotPasswordPage() {
             <Mail className="size-5" />
           </div>
           <p className="mt-4 text-xs text-muted">The link expires in 30 minutes. Check your spam folder if you don&apos;t see it.</p>
-          <Button fullWidth size="lg" className="mt-5" to={PATHS.resetPassword(token)}>
-            Open reset link
-          </Button>
+          {token && (
+            <Button fullWidth size="lg" className="mt-5" to={PATHS.resetPassword(token)}>
+              Open reset link
+            </Button>
+          )}
           <Link to={PATHS.login} className="mt-4 inline-block text-sm font-semibold text-ink hover:text-primary">
             Back to login
           </Link>
         </div>
-        <Alert tone="info" className="mt-4">
-          Demo only: there is no email server in this prototype, so the button above stands in for the link in the email.
-        </Alert>
+        {token && (
+          <Alert tone="info" className="mt-4">
+            Demo only: there is no email server yet, so the button above stands in for the link in the email.
+          </Alert>
+        )}
       </>
     )
   }
@@ -68,7 +78,7 @@ export default function ForgotPasswordPage() {
             setError('')
           }}
         />
-        <Button type="submit" size="lg" fullWidth>
+        <Button type="submit" size="lg" fullWidth loading={pending}>
           Send reset link
         </Button>
         <Link to={PATHS.login} className="flex items-center justify-center gap-1.5 text-xs font-medium text-primary hover:underline">

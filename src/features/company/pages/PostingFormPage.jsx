@@ -6,35 +6,20 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { BriefcaseBusiness, Clock, Eye, MapPin, Plus, Trash2 } from 'lucide-react'
-import { useStore } from '../../../store/useStore'
 import { useAuth } from '../../../context/authContext'
 import { useToast } from '../../../context/toastContext'
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle'
-import { getListing } from '../../../store/selectors'
-import {
-  ACADEMIC_LEVELS,
-  CITIES,
-  COMPENSATION,
-  LISTING_SOURCE,
-  MAJORS,
-  POSTING_STATUS,
-  TRAINING_TYPES,
-  WORK_MODES,
-} from '../../../lib/constants'
+import { api, fieldErrors } from '../../../lib/api'
+import { ACADEMIC_LEVELS, APP_STATUS, CITIES, COMPENSATION, MAJORS, TRAINING_TYPES, WORK_MODES } from '../../../lib/constants'
 import { durationLabel, formatLongDate } from '../../../lib/format'
 import { isValid } from '../../../lib/validation'
 import { makeId } from '../../../lib/ids'
 import { PATHS } from '../../../routes/paths'
 import { Alert, Badge, Button, Checkbox, EmptyState, Input, Modal, PageHeader, Select, Textarea } from '../../../components/ui'
 import ChipsField from '../components/ChipsField'
-import {
-  DURATION_WEEKS,
-  EMPTY_POSTING_FORM,
-  formFromListing,
-  formToPayload,
-  hasApplications,
-  validatePostingForm,
-} from '../utils/postings'
+import { LoadError, Loading } from '../components/RequestState'
+import { useOwnListing } from '../hooks/useOwnListing'
+import { DURATION_WEEKS, EMPTY_POSTING_FORM, formFromListing, formToPayload, validatePostingForm } from '../utils/postings'
 
 const STEPS = [
   { id: 'basic', label: 'Basic information', number: 1 },
@@ -70,37 +55,16 @@ function SectionCard({ id, title, subtitle, children }) {
   )
 }
 
+// loads the posting when editing, then shows the form with it
 export default function PostingFormPage() {
   const { listingId } = useParams()
-  const navigate = useNavigate()
-  const { db, insert, update } = useStore()
-  const { user, profile } = useAuth()
-  const toast = useToast()
+  const { listing, error, loading, reload } = useOwnListing(listingId)
+  useDocumentTitle(listingId ? 'Edit posting' : 'New posting')
 
-  const isEdit = Boolean(listingId)
-  const listing = isEdit ? getListing(db, listingId) : null
-  useDocumentTitle(isEdit ? 'Edit posting' : 'New posting')
-
-  const [form, setForm] = useState(() => formFromListing(listing))
-  const [errors, setErrors] = useState({})
-  const [previewOpen, setPreviewOpen] = useState(false)
-  const [draft, setDraft] = useState(null)
-  const [activeStep, setActiveStep] = useState('basic')
-
-  const draftKey = `internconnect-posting-draft-${user.id}`
-  const questionsLocked = Boolean(listing && hasApplications(db, listing.id))
-
-  useEffect(() => {
-    if (isEdit) return
-    try {
-      const raw = localStorage.getItem(draftKey)
-      if (raw) setDraft(JSON.parse(raw))
-    } catch {
-      // a corrupted draft should never stop the form from opening
-    }
-  }, [draftKey, isEdit])
-
-  if (isEdit && (!listing || listing.companyId !== user.id)) {
+  if (!listingId) return <PostingForm listing={null} />
+  if (error) return <LoadError error={error} onRetry={reload} />
+  if (loading) return <Loading />
+  if (!listing) {
     return (
       <div className="rounded-xl border border-line bg-white">
         <EmptyState
@@ -112,6 +76,35 @@ export default function PostingFormPage() {
       </div>
     )
   }
+  return <PostingForm key={listing.id} listing={listing} />
+}
+
+function PostingForm({ listing }) {
+  const navigate = useNavigate()
+  const { user, profile } = useAuth()
+  const toast = useToast()
+
+  const isEdit = Boolean(listing)
+  const [form, setForm] = useState(() => formFromListing(listing))
+  const [errors, setErrors] = useState({})
+  const [previewOpen, setPreviewOpen] = useState(false)
+  const [draft, setDraft] = useState(null)
+  const [activeStep, setActiveStep] = useState('basic')
+  const [saving, setSaving] = useState(false)
+
+  const draftKey = `internconnect-posting-draft-${user.id}`
+  // the server keeps the questions once anyone has applied (withdrawn included)
+  const questionsLocked = Boolean(listing && (listing.applicants > 0 || listing.byStatus?.[APP_STATUS.WITHDRAWN] > 0))
+
+  useEffect(() => {
+    if (isEdit) return
+    try {
+      const raw = localStorage.getItem(draftKey)
+      if (raw) setDraft(JSON.parse(raw))
+    } catch {
+      // a corrupted draft should never stop the form from opening
+    }
+  }, [draftKey, isEdit])
 
   const set = (key) => (event) => setForm((current) => ({ ...current, [key]: event.target.value }))
   const setValue = (key, value) => setForm((current) => ({ ...current, [key]: value }))
@@ -163,36 +156,35 @@ export default function PostingFormPage() {
     toast.info('Draft discarded.')
   }
 
-  const publish = () => {
-    const payload = formToPayload(form)
-    if (isEdit) {
-      update('listings', listing.id, {
-        ...payload,
-        screeningQuestions: questionsLocked ? listing.screeningQuestions : payload.screeningQuestions,
-      })
-      toast.success('Posting updated.')
-    } else {
-      insert('listings', {
-        ...payload,
-        id: makeId('l'),
-        source: LISTING_SOURCE.INTERNAL,
-        companyId: user.id,
-        status: POSTING_STATUS.OPEN,
-        postedAt: new Date().toISOString(),
-        removedReason: '',
-        shortlistApprovedAt: null,
-        finalizedAt: null,
-        companyName: null,
-        externalUrl: null,
-      })
-      try {
-        localStorage.removeItem(draftKey)
-      } catch {
-        // storage may be blocked
+  const publish = async () => {
+    const { screeningQuestions, ...payload } = formToPayload(form)
+    const body = questionsLocked ? payload : { ...payload, screeningQuestions }
+    setSaving(true)
+    try {
+      if (isEdit) {
+        await api.patch(`/listings/${listing.id}`, body)
+        toast.success('Posting updated.')
+      } else {
+        await api.post('/listings', body)
+        try {
+          localStorage.removeItem(draftKey)
+        } catch {
+          // storage may be blocked
+        }
+        toast.success('Posting published.')
       }
-      toast.success('Posting published.')
+      navigate(PATHS.company.postings)
+    } catch (err) {
+      const found = fieldErrors(err)
+      setErrors(found)
+      toast.error(err.message)
+      if (Object.keys(found).length) {
+        setPreviewOpen(false)
+        scrollToFirstError(found)
+      }
+    } finally {
+      setSaving(false)
     }
-    navigate(PATHS.company.postings)
   }
 
   const openPreview = () => {
@@ -536,7 +528,9 @@ export default function PostingFormPage() {
             <Button variant="secondary" onClick={() => setPreviewOpen(false)}>
               Back to edit
             </Button>
-            <Button onClick={publish}>{isEdit ? 'Save changes' : 'Publish'}</Button>
+            <Button onClick={publish} loading={saving}>
+              {isEdit ? 'Save changes' : 'Publish'}
+            </Button>
           </>
         }
       >

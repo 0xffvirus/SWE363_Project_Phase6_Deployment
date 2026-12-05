@@ -3,6 +3,7 @@
   Teammates: you do NOT need to edit this file - your pages are already registered.
   Just replace the placeholder page files in your own feature folder.
 */
+import { lazy } from 'react'
 import { Navigate, Route, Routes } from 'react-router-dom'
 import { ROLES } from '../lib/constants'
 import ProtectedRoute from './ProtectedRoute'
@@ -22,33 +23,34 @@ import CheckEmailPage from '../features/auth/pages/CheckEmailPage'
 import VerifyEmailPage from '../features/auth/pages/VerifyEmailPage'
 import CompanyPendingPage from '../features/auth/pages/CompanyPendingPage'
 
+// signed-in areas load on first visit, so guests don't download the dashboards (and recharts)
 // student (Asim)
-import StudentDashboardPage from '../features/student/pages/StudentDashboardPage'
-import StudentProfilePage from '../features/student/pages/StudentProfilePage'
-import SearchPage from '../features/student/pages/SearchPage'
-import ApplyPage from '../features/student/pages/ApplyPage'
-import SavedPage from '../features/student/pages/SavedPage'
-import ApplicationsPage from '../features/student/pages/ApplicationsPage'
-import SettingsPage from '../features/student/pages/SettingsPage'
-import NotificationsPage from '../features/student/pages/NotificationsPage'
+const StudentDashboardPage = lazy(() => import('../features/student/pages/StudentDashboardPage'))
+const StudentProfilePage = lazy(() => import('../features/student/pages/StudentProfilePage'))
+const SearchPage = lazy(() => import('../features/student/pages/SearchPage'))
+const ApplyPage = lazy(() => import('../features/student/pages/ApplyPage'))
+const SavedPage = lazy(() => import('../features/student/pages/SavedPage'))
+const ApplicationsPage = lazy(() => import('../features/student/pages/ApplicationsPage'))
+const SettingsPage = lazy(() => import('../features/student/pages/SettingsPage'))
+const NotificationsPage = lazy(() => import('../features/student/pages/NotificationsPage'))
 
 // company (Bahaa)
-import CompanyDashboardPage from '../features/company/pages/CompanyDashboardPage'
-import PostingsPage from '../features/company/pages/PostingsPage'
-import PostingFormPage from '../features/company/pages/PostingFormPage'
-import ApplicantsPage from '../features/company/pages/ApplicantsPage'
-import AllApplicantsPage from '../features/company/pages/AllApplicantsPage'
-import ApplicantDetailPage from '../features/company/pages/ApplicantDetailPage'
-import CompanyProfilePage from '../features/company/pages/CompanyProfilePage'
+const CompanyDashboardPage = lazy(() => import('../features/company/pages/CompanyDashboardPage'))
+const PostingsPage = lazy(() => import('../features/company/pages/PostingsPage'))
+const PostingFormPage = lazy(() => import('../features/company/pages/PostingFormPage'))
+const ApplicantsPage = lazy(() => import('../features/company/pages/ApplicantsPage'))
+const AllApplicantsPage = lazy(() => import('../features/company/pages/AllApplicantsPage'))
+const ApplicantDetailPage = lazy(() => import('../features/company/pages/ApplicantDetailPage'))
+const CompanyProfilePage = lazy(() => import('../features/company/pages/CompanyProfilePage'))
 
 // company shortlist + admin (Raed)
-import ShortlistPage from '../features/company/shortlist/ShortlistPage'
-import CompanyRequestsPage from '../features/admin/pages/CompanyRequestsPage'
-import UsersPage from '../features/admin/pages/UsersPage'
-import AdminPostingsPage from '../features/admin/pages/AdminPostingsPage'
-import ImportedListingsPage from '../features/admin/pages/ImportedListingsPage'
-import ExternalSourcesPage from '../features/admin/pages/ExternalSourcesPage'
-import StatisticsPage from '../features/admin/pages/StatisticsPage'
+const ShortlistPage = lazy(() => import('../features/company/shortlist/ShortlistPage'))
+const CompanyRequestsPage = lazy(() => import('../features/admin/pages/CompanyRequestsPage'))
+const UsersPage = lazy(() => import('../features/admin/pages/UsersPage'))
+const AdminPostingsPage = lazy(() => import('../features/admin/pages/AdminPostingsPage'))
+const ImportedListingsPage = lazy(() => import('../features/admin/pages/ImportedListingsPage'))
+const ExternalSourcesPage = lazy(() => import('../features/admin/pages/ExternalSourcesPage'))
+const StatisticsPage = lazy(() => import('../features/admin/pages/StatisticsPage'))
 
 export default function AppRoutes() {
   return (
@@ -65,8 +67,8 @@ export default function AppRoutes() {
         <Route path="/login" element={<LoginPage />} />
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
         <Route path="/reset-password/:token" element={<ResetPasswordPage />} />
-        <Route path="/check-email/:accountId" element={<CheckEmailPage />} />
-        <Route path="/verify-email/:accountId" element={<VerifyEmailPage />} />
+        <Route path="/check-email" element={<CheckEmailPage />} />
+        <Route path="/verify-email/:token" element={<VerifyEmailPage />} />
       </Route>
 
       {/* student */}

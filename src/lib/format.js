@@ -91,3 +91,13 @@ export function greeting() {
   if (h < 18) return 'Good afternoon'
   return 'Good evening'
 }
+
+// open for applications right now (status open and the deadline not passed)
+export function isListingOpen(listing) {
+  return listing?.status === 'open' && new Date(listing.deadline).getTime() > Date.now()
+}
+
+// the company shown on a listing card: the populated company of an internal listing, or the name an external one carries
+export function listingCompany(listing) {
+  return listing?.company ?? { id: null, name: listing?.companyName ?? '', logo: null, industry: '', size: '', description: '' }
+}

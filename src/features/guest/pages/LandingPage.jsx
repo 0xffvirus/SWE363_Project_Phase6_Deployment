@@ -2,16 +2,14 @@
   Screen 1 - Landing / guest browse (FR-G1, FR-AI6)
   States: normal, no results ("No listings match your filters" + Clear filters), "log in to save" prompt.
 */
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { SearchX } from 'lucide-react'
-import { useStore } from '../../../store/useStore'
-import { companyNameOf, getListingCompany, getOpenListings } from '../../../store/selectors'
+import { useApi } from '../../../hooks/useApi'
 import { useSavedListings } from '../../../hooks/useSavedListings'
 import { useListingFilters } from '../../../hooks/useListingFilters'
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle'
-import { searchListings } from '../../../lib/search'
-import { ACCOUNT_STATUS, ROLES } from '../../../lib/constants'
-import { Button, EmptyState } from '../../../components/ui'
+import { listingCompany } from '../../../lib/format'
+import { Alert, Button, EmptyState, Spinner } from '../../../components/ui'
 import ListingCard from '../../../components/listings/ListingCard'
 import FilterBar from '../../../components/listings/FilterBar'
 import LoginPromptModal from '../../../components/listings/LoginPromptModal'
@@ -20,20 +18,20 @@ import InfoSections from '../components/InfoSections'
 
 export default function LandingPage() {
   useDocumentTitle('Find training that moves you forward')
-  const { db } = useStore()
   const { filters, setFilters, clearAll } = useListingFilters()
   const { isSaved, toggleSave, canSave } = useSavedListings()
   const [promptOpen, setPromptOpen] = useState(false)
 
-  const open = useMemo(() => getOpenListings(db), [db])
-  const { results } = useMemo(
-    () => searchListings(open, filters, { companyNameOf: (l) => companyNameOf(db, l), sort: 'newest' }),
-    [db, open, filters],
-  )
+  const { data, error, loading } = useApi('/listings', { ...filters, limit: 100 })
+  const results = data?.data ?? []
 
+  // hero numbers from every open listing (no filters)
+  // shortcut: counts companies/cities in the first 100 open listings, add a public stats endpoint if there are ever more
+  const { data: all } = useApi('/listings', { limit: 100 })
+  const open = all?.data ?? []
   const stats = {
-    listings: open.length,
-    companies: db.accounts.filter((a) => a.role === ROLES.COMPANY && a.status === ACCOUNT_STATUS.ACTIVE).length,
+    listings: all?.total ?? 0,
+    companies: new Set(open.filter((l) => l.companyId).map((l) => l.companyId)).size,
     cities: new Set(open.map((l) => l.city)).size,
   }
 
@@ -87,7 +85,7 @@ export default function LandingPage() {
             <h2 className="mt-2 text-3xl sm:text-[34px]">Find your next opportunity</h2>
           </div>
           <p className="text-sm text-muted">
-            {results.length} {results.length === 1 ? 'opportunity' : 'opportunities'}
+            {data && `${data.total} ${data.total === 1 ? 'opportunity' : 'opportunities'}`}
           </p>
         </div>
 
@@ -102,7 +100,13 @@ export default function LandingPage() {
           </p>
         )}
 
-        {results.length === 0 ? (
+        {error ? (
+          <Alert tone="danger" title="Could not load opportunities" className="mt-6">
+            {error.message}
+          </Alert>
+        ) : loading ? (
+          <Spinner label="Loading opportunities" className="mt-6" />
+        ) : results.length === 0 ? (
           <div className="mt-6 rounded-xl border border-line bg-white">
             <EmptyState
               icon={SearchX}
@@ -118,13 +122,11 @@ export default function LandingPage() {
         ) : (
           <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {results.map((listing) => {
-              const company = getListingCompany(db, listing)
               return (
                 <ListingCard
                   key={listing.id}
                   listing={listing}
-                  companyName={company?.name ?? ''}
-                  companyLogo={company?.logo}
+                  companyName={listingCompany(listing).name}
                   saved={isSaved(listing.id)}
                   onToggleSave={() => onSave(listing.id)}
                 />

@@ -4,14 +4,13 @@
 */
 import { useState } from 'react'
 import { Plus, Search } from 'lucide-react'
-import { useStore } from '../../../store/useStore'
-import { useAuth } from '../../../context/authContext'
+import { useApi } from '../../../hooks/useApi'
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle'
-import { POSTING_STATUS } from '../../../lib/constants'
 import { PATHS } from '../../../routes/paths'
 import { Button, Card, EmptyState, Input, PageHeader, Select, Tabs } from '../../../components/ui'
 import PostingsTable from '../components/PostingsTable'
-import { POSTING_TABS, filterPostings, postingsForCompany, sortPostings } from '../utils/postings'
+import { LoadError, Loading } from '../components/RequestState'
+import { POSTING_TABS, filterPostings } from '../utils/postings'
 
 const SORT_OPTIONS = [
   { value: 'newest', label: 'Newest first' },
@@ -21,24 +20,14 @@ const SORT_OPTIONS = [
 
 export default function PostingsPage() {
   useDocumentTitle('My postings')
-  const { db } = useStore()
-  const { user } = useAuth()
   const [tab, setTab] = useState('all')
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState('newest')
+  // the server sorts; tabs and the search box filter what came back
+  const { data, error, reload } = useApi('/companies/me/listings', { sort })
 
-  const listings = postingsForCompany(db, user.id)
-  const filtered = filterPostings(listings, tab, query)
-  const visible = sortPostings(filtered, sort, db)
-
-  const counts = {
-    all: listings.length,
-    open: listings.filter((listing) => listing.status === POSTING_STATUS.OPEN).length,
-    closed: listings.filter((listing) => listing.status === POSTING_STATUS.CLOSED).length,
-    removed: listings.filter((listing) => listing.status === POSTING_STATUS.REMOVED).length,
-  }
-
-  const tabs = POSTING_TABS.map((item) => ({ ...item, count: counts[item.value] }))
+  const visible = filterPostings(data?.data ?? [], tab, query)
+  const tabs = POSTING_TABS.map((item) => ({ ...item, count: data?.counts[item.value] ?? 0 }))
   const emptyMessage = query.trim()
     ? 'No postings match your search.'
     : tab === 'all'
@@ -79,7 +68,11 @@ export default function PostingsPage() {
           />
         </div>
 
-        {visible.length === 0 ? (
+        {error ? (
+          <LoadError error={error} onRetry={reload} />
+        ) : !data ? (
+          <Loading />
+        ) : visible.length === 0 ? (
           <div className="border-t border-line">
             <EmptyState
               icon={Search}
@@ -100,7 +93,7 @@ export default function PostingsPage() {
           </div>
         ) : (
           <div className="border-t border-line pt-5">
-            <PostingsTable listings={visible} db={db} />
+            <PostingsTable listings={visible} onChange={reload} />
           </div>
         )}
       </Card>

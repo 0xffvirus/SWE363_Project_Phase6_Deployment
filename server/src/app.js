@@ -1,4 +1,7 @@
+import compression from 'compression'
 import cors from 'cors'
+import { existsSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import express from 'express'
 import helmet from 'helmet'
 import morgan from 'morgan'
@@ -24,7 +27,15 @@ if (env.isProd) {
     req.secure || req.path === '/api/health' ? next() : res.redirect(308, `https://${req.get('host')}${req.originalUrl}`),
   )
 }
-app.use(helmet())
+app.use(
+  helmet({
+    contentSecurityPolicy: {
+      // the resume viewer shows the PDF (a data/blob URL) in an iframe
+      directives: { frameSrc: ["'self'", 'data:', 'blob:'] },
+    },
+  }),
+)
+app.use(compression())
 app.use(
   cors({
     origin: (origin, cb) => cb(null, !origin || env.clientOrigins.includes(origin)),
@@ -46,6 +57,21 @@ app.use('/api/saved', savedRoutes)
 app.use('/api/external-applications', externalApplicationRoutes)
 app.use('/api/notifications', notificationRoutes)
 app.use('/api/admin', adminRoutes)
+
+// production: the built front-end (npm run build in the repo root) is served from here, so one URL runs both
+const dist = fileURLToPath(new URL('../../dist/', import.meta.url))
+if (existsSync(dist)) {
+  app.use(
+    express.static(dist, {
+      index: false,
+      // Vite puts a content hash in every /assets file name, so those never change
+      setHeaders: (res, file) => res.set('Cache-Control', file.includes('/assets/') ? 'public, max-age=31536000, immutable' : 'public, max-age=3600'),
+    }),
+  )
+  app.use('/assets', (req, res) => res.status(404).end()) // a missing hashed file is a 404, not the app
+  // every other non-API GET is a React Router page
+  app.get(/^\/(?!api\/).*/, (req, res) => res.set('Cache-Control', 'no-cache').sendFile('index.html', { root: dist }))
+}
 
 app.use(notFoundRoute)
 app.use(errorHandler)

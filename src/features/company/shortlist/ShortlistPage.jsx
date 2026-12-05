@@ -6,16 +6,15 @@ import { useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft, Check, ChevronRight, ListChecks } from 'lucide-react'
 import { Avatar, Badge, Button, ConfirmDialog, EmptyState, PageHeader, StatusBadge, Table, Td, Th } from '../../../components/ui'
-import { useAuth } from '../../../context/authContext'
 import { useToast } from '../../../context/toastContext'
-import { useStore } from '../../../store/useStore'
-import { addAuditLog, setApplicationStatus } from '../../../store/actions'
-import { getApplicationsForListing, getListing, getStudent } from '../../../store/selectors'
+import { useApi } from '../../../hooks/useApi'
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle'
+import { api, fieldErrors } from '../../../lib/api'
+import { triggerDownload } from '../../../lib/exportFile'
 import { APP_STATUS } from '../../../lib/constants'
-import { downloadTable } from '../../../lib/exportFile'
-import { formatDate } from '../../../lib/format'
 import { PATHS } from '../../../routes/paths'
+import { LoadError, Loading } from '../components/RequestState'
+import { useOwnListing } from '../hooks/useOwnListing'
 import ExportModal from './ExportModal'
 import { gpaLabel, monthYear } from './tableActions'
 
@@ -28,46 +27,34 @@ function wasShortlisted(app) {
   )
 }
 
-function exportRow(app) {
-  const s = app.student ?? {}
-  return {
-    name: s.name ?? '',
-    university: s.university ?? '',
-    major: s.major ?? '',
-    gpa: s.gpa == null ? '' : gpaLabel(s),
-    graduation: formatDate(s.graduationDate),
-    skills: s.skills ?? [],
-    email: s.email ?? '',
-    resume: s.resume?.dataUrl ? 'Uploaded on InternConnect' : `${window.location.origin}/sample-resume.pdf`,
-  }
-}
-
 const today = () => new Date().toISOString().slice(0, 10)
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
 
 export default function ShortlistPage() {
   const { listingId } = useParams()
-  const { db, transaction } = useStore()
-  const { user } = useAuth()
   const toast = useToast()
   const [exportOpen, setExportOpen] = useState(false)
   const [finalizing, setFinalizing] = useState(false)
   const [ticked, setTicked] = useState(() => new Set())
   const [finalizeError, setFinalizeError] = useState('')
   const [confirming, setConfirming] = useState(false)
+  const [busy, setBusy] = useState(false)
   useDocumentTitle('Short-Listed applicants')
 
-  const listing = getListing(db, listingId)
-  const rows = useMemo(
-    () =>
-      getApplicationsForListing(db, listingId)
-        .filter(wasShortlisted)
-        .map((app) => ({ ...app, student: getStudent(db, app.studentId) }))
-        .sort((a, b) => (a.student?.name ?? '').localeCompare(b.student?.name ?? '')),
-    [db, listingId],
-  )
+  const own = useOwnListing(listingId)
+  const listing = own.listing
+  const apps = useApi(listing?.shortlistApprovedAt ? `/listings/${listing.id}/applications` : null, { sort: 'name' })
+  const rows = useMemo(() => (apps.data?.data ?? []).filter(wasShortlisted), [apps.data])
 
-  if (!listing || listing.companyId !== user?.id) {
+  const error = own.error ?? apps.error
+  const reload = () => {
+    own.reload()
+    apps.reload()
+  }
+  if (error) return <LoadError error={error} onRetry={reload} />
+  if (own.loading || apps.loading) return <Loading />
+
+  if (!listing) {
     return (
       <EmptyState
         title="Posting not found"
@@ -97,22 +84,19 @@ export default function ShortlistPage() {
   const selectable = rows.filter((a) => a.status === APP_STATUS.SHORT_LISTED) // Withdrawn are skipped
   const openings = listing.openings ?? 0
 
-  const doExport = ({ format, columns }) => {
-    downloadTable({
-      fileName: `${listing.title} shortlist ${today()}`,
-      format,
-      columns,
-      rows: rows.map(exportRow),
-    })
-    transaction((cur) =>
-      addAuditLog(cur, {
-        action: 'Shortlist exported',
-        by: user?.name ?? 'Company',
-        details: `${listing.title} - ${format === 'excel' ? 'Excel' : 'CSV'}, ${rows.length} applicants`,
-      }),
-    )
-    setExportOpen(false)
-    toast.success('Shortlist exported.')
+  // the server builds the CSV (with emails) and writes the audit log
+  const doExport = async ({ columns }) => {
+    setBusy(true)
+    try {
+      const blob = await api.blob(`/listings/${listing.id}/shortlist/export`, { format: 'csv', columns: columns.map((c) => c.key).join(',') })
+      triggerDownload(blob, `${listing.title} shortlist ${today()}.csv`)
+      setExportOpen(false)
+      toast.success('Shortlist exported.')
+    } catch (err) {
+      toast.error(err.message)
+    } finally {
+      setBusy(false)
+    }
   }
 
   const toggle = (id) => {
@@ -143,25 +127,20 @@ export default function ShortlistPage() {
     setConfirming(true)
   }
 
-  // FR-C10: ticked -> Accepted, the rest of the shortlist -> Rejected, once only
-  const finalize = () => {
-    const accepted = selectable.filter((a) => ticked.has(a.id)).map((a) => a.id)
-    const rejected = selectable.filter((a) => !ticked.has(a.id)).map((a) => a.id)
-    const now = new Date().toISOString()
-    transaction((cur) => {
-      if (cur.listings.find((l) => l.id === listing.id)?.finalizedAt) return cur
-      let next = setApplicationStatus(cur, accepted, APP_STATUS.ACCEPTED, 'Accepted by the company')
-      next = setApplicationStatus(next, rejected, APP_STATUS.REJECTED, 'Not selected after the shortlist')
-      next = { ...next, listings: next.listings.map((l) => (l.id === listing.id ? { ...l, finalizedAt: now } : l)) }
-      return addAuditLog(next, {
-        action: 'Applicants finalized',
-        by: user?.name ?? 'Company',
-        details: `${listing.title} - ${accepted.length} accepted, ${rejected.length} rejected`,
-      })
-    })
+  // FR-C10: the server accepts the ticked applicants and rejects the rest of the shortlist, once only
+  const finalize = async () => {
     setConfirming(false)
-    stopFinalizing()
-    toast.success('Applicants finalized.')
+    setBusy(true)
+    try {
+      await api.post(`/listings/${listing.id}/finalize`, { applicationIds: [...ticked] })
+      stopFinalizing()
+      toast.success('Applicants finalized.')
+      reload()
+    } catch (err) {
+      setFinalizeError(fieldErrors(err).applicationIds ?? err.message)
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
@@ -214,7 +193,9 @@ export default function ShortlistPage() {
             <Button variant="secondary" onClick={stopFinalizing}>
               Cancel
             </Button>
-            <Button onClick={askConfirm}>Confirm accepted ({ticked.size})</Button>
+            <Button onClick={askConfirm} loading={busy}>
+              Confirm accepted ({ticked.size})
+            </Button>
           </div>
         </div>
       )}
@@ -286,7 +267,7 @@ export default function ShortlistPage() {
         </tbody>
       </Table>
 
-      {exportOpen && <ExportModal open onClose={() => setExportOpen(false)} onDownload={doExport} />}
+      {exportOpen && <ExportModal open busy={busy} onClose={() => setExportOpen(false)} onDownload={doExport} />}
 
       <ConfirmDialog
         open={confirming}

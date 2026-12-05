@@ -1,9 +1,7 @@
 import { useState } from 'react'
-import { useStore } from '../../../store/useStore'
-import { useAuth } from '../../../context/authContext'
 import { useToast } from '../../../context/toastContext'
+import { api, fieldErrors } from '../../../lib/api'
 import { APP_STATUS, APP_STATUS_LIST } from '../../../lib/constants'
-import { makeId } from '../../../lib/ids'
 import { isValid, required, validatePastDate, validateUrl } from '../../../lib/validation'
 import { Button, Input, Modal, Select, Textarea } from '../../../components/ui'
 
@@ -12,12 +10,12 @@ const today = () => new Date().toISOString().slice(0, 10)
 /**
  * "Add external application" popup (FR-S9).
  * initial: optional { title, company, link, fromListingId } when opened from an external listing.
+ * onAdded(record) gets the created record from the server.
  * Render it with a key so the form resets every time it opens.
  */
-export default function ExternalApplicationModal({ open, onClose, initial }) {
-  const { insert } = useStore()
-  const { user } = useAuth()
+export default function ExternalApplicationModal({ open, onClose, onAdded, initial }) {
   const toast = useToast()
+  const [saving, setSaving] = useState(false)
   const [form, setForm] = useState({
     title: initial?.title ?? '',
     company: initial?.company ?? '',
@@ -29,7 +27,7 @@ export default function ExternalApplicationModal({ open, onClose, initial }) {
   const [errors, setErrors] = useState({})
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }))
 
-  const save = () => {
+  const save = async () => {
     const found = {
       title: required(form.title, 'Role title is required.'),
       company: required(form.company, 'Company is required.'),
@@ -41,21 +39,26 @@ export default function ExternalApplicationModal({ open, onClose, initial }) {
       toast.error('Please fix the highlighted fields.')
       return
     }
-    const appliedAt = new Date(`${form.appliedAt}T12:00:00`).toISOString()
-    insert('externalApplications', {
-      id: makeId('ext'),
-      studentId: user.id,
-      company: form.company.trim(),
-      title: form.title.trim(),
-      link: form.link.trim(),
-      appliedAt,
-      status: form.status,
-      notes: form.notes.trim(),
-      fromListingId: initial?.fromListingId ?? null,
-      history: [{ status: form.status, at: appliedAt, note: '' }],
-    })
-    toast.success('Application added.')
-    onClose()
+    setSaving(true)
+    try {
+      const record = await api.post('/external-applications', {
+        company: form.company.trim(),
+        title: form.title.trim(),
+        link: form.link.trim(),
+        appliedAt: new Date(`${form.appliedAt}T12:00:00`).toISOString(),
+        status: form.status,
+        notes: form.notes.trim(),
+        fromListingId: initial?.fromListingId ?? null,
+      })
+      toast.success('Application added.')
+      onAdded?.(record)
+      onClose()
+    } catch (err) {
+      setErrors(fieldErrors(err))
+      toast.error(err.message)
+    } finally {
+      setSaving(false)
+    }
   }
 
   return (
@@ -69,7 +72,9 @@ export default function ExternalApplicationModal({ open, onClose, initial }) {
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          <Button onClick={save}>Add to tracker</Button>
+          <Button onClick={save} disabled={saving}>
+            Add to tracker
+          </Button>
         </>
       }
     >

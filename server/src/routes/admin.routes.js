@@ -33,6 +33,7 @@ router.post('/company-requests/:id/approve', id, requests.approveCompany)
 router.post('/company-requests/:id/reject', withReason, requests.rejectCompany)
 
 router.get('/users', validate({ query: usersQuerySchema }), users.listUsers)
+router.get('/users/:id', id, users.getUser)
 router.post('/users/:id/suspend', withReason, users.suspendUser)
 router.post('/users/:id/reactivate', id, users.reactivateUser)
 
@@ -45,6 +46,8 @@ router.post('/imported-listings/:id/publish', validate({ params: idParam, body: 
 router.post('/imported-listings/:id/reject', id, imports.rejectImport)
 
 router.get('/external-sources', sources.listSources)
+router.post('/external-sources/sync', sources.syncAllSources)
+router.post('/external-sources/:id/sync', id, sources.syncSource)
 router.patch('/external-sources/:id', validate({ params: idParam, body: sourceEditSchema }), sources.updateSource)
 
 router.get('/stats', validate({ query: statsQuerySchema }), getStats)

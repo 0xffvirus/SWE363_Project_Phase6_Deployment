@@ -5,20 +5,19 @@
 import { useState } from 'react'
 import { RefreshCw, X } from 'lucide-react'
 import { Avatar, Button, Modal, PageHeader, Select, Toggle } from '../../../components/ui'
-import { useStore } from '../../../store/useStore'
-import { useAuth } from '../../../context/authContext'
 import { useToast } from '../../../context/toastContext'
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle'
-import { addAuditLog } from '../../../store/actions'
+import { useApi } from '../../../hooks/useApi'
+import { api } from '../../../lib/api'
 import { formatDateTime } from '../../../lib/format'
 import { cn } from '../../../lib/cn'
 import StatChip from '../components/StatChip'
-import { patchRow } from '../adminUtils'
+import LoadState from '../components/LoadState'
 
 const SCHEDULES = ['Every 6 hours', 'Every 12 hours', 'Daily']
 const isOn = (source) => source.status !== 'disabled'
 
-function ConfigureModal({ source, onClose, onSave }) {
+function ConfigureModal({ source, busy, onClose, onSave }) {
   const [schedule, setSchedule] = useState(source.schedule ?? 'Daily')
   return (
     <Modal
@@ -32,7 +31,9 @@ function ConfigureModal({ source, onClose, onSave }) {
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          <Button onClick={() => onSave(schedule)}>Save</Button>
+          <Button loading={busy} onClick={() => onSave(schedule)}>
+            Save
+          </Button>
         </>
       }
     >
@@ -41,7 +42,7 @@ function ConfigureModal({ source, onClose, onSave }) {
   )
 }
 
-function SourceCard({ source, onToggle, onSync, onRetry, onConfigure }) {
+function SourceCard({ source, busy, onToggle, onSync, onRetry, onConfigure }) {
   const on = isOn(source)
   const rows = [
     [
@@ -64,7 +65,7 @@ function SourceCard({ source, onToggle, onSync, onRetry, onConfigure }) {
           <h3 className="truncate text-lg font-bold">{source.name}</h3>
           <p className="truncate text-[11px] text-muted">{source.url}</p>
         </div>
-        <Toggle checked={on} onChange={onToggle} label={`${on ? 'Disable' : 'Enable'} ${source.name}`} />
+        <Toggle checked={on} disabled={busy} onChange={onToggle} label={`${on ? 'Disable' : 'Enable'} ${source.name}`} />
       </div>
 
       <dl className="mt-3 space-y-2.5">
@@ -84,14 +85,14 @@ function SourceCard({ source, onToggle, onSync, onRetry, onConfigure }) {
             <p className="text-[11px] text-body">{source.lastError}</p>
             {source.lastErrorAt && <p className="mt-0.5 text-[10px] text-muted">{formatDateTime(source.lastErrorAt)}</p>}
           </div>
-          <button type="button" onClick={onRetry} className="text-[11px] font-semibold text-danger hover:underline">
+          <button type="button" disabled={busy} onClick={onRetry} className="text-[11px] font-semibold text-danger hover:underline">
             Retry
           </button>
         </div>
       )}
 
       <div className="mt-auto flex justify-between gap-3 pt-5">
-        <Button variant="link" size="sm" icon={RefreshCw} disabled={!on} onClick={onSync}>
+        <Button variant="link" size="sm" icon={RefreshCw} disabled={!on} loading={busy} onClick={onSync}>
           Sync now
         </Button>
         <Button variant="link" size="sm" onClick={onConfigure}>
@@ -104,50 +105,60 @@ function SourceCard({ source, onToggle, onSync, onRetry, onConfigure }) {
 
 export default function ExternalSourcesPage() {
   useDocumentTitle('External sources')
-  const { db, transaction } = useStore()
-  const { user } = useAuth()
   const toast = useToast()
   const [configuring, setConfiguring] = useState(null)
+  const [busyId, setBusyId] = useState(null) // a source id, or 'all'
 
-  const sources = db.externalSources ?? []
-  const log = (next, action, details) => addAuditLog(next, { action, by: user?.name ?? 'Admin', details })
-  const synced = { status: 'enabled', lastSyncAt: new Date().toISOString(), lastError: null, lastErrorAt: null }
+  const { data, error, loading, reload, setData } = useApi('/admin/external-sources')
+  const sources = data?.data ?? []
 
-  const toggle = (source, on) => {
-    transaction((cur) =>
-      log(
-        patchRow(cur, 'externalSources', source.id, on ? { status: 'enabled' } : { status: 'disabled' }),
-        on ? 'Source enabled' : 'Source disabled',
-        source.name,
-      ),
+  // run one request, put the returned source in the list, toast the result
+  const run = async (id, request, message) => {
+    setBusyId(id)
+    try {
+      const source = await request()
+      setData((d) => ({ ...d, data: d.data.map((s) => (s.id === source.id ? source : s)) }))
+      toast.success(message)
+      return true
+    } catch (err) {
+      toast.error(err.message)
+      return false
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  const toggle = (source, on) =>
+    run(
+      source.id,
+      () => api.patch(`/admin/external-sources/${source.id}`, { status: on ? 'enabled' : 'disabled' }),
+      on ? `${source.name} enabled.` : `${source.name} disabled. No new listings will be imported; existing ones stay.`,
     )
-    toast.success(on ? `${source.name} enabled.` : `${source.name} disabled. No new listings will be imported; existing ones stay.`)
-  }
 
-  const syncOne = (source, retry = false) => {
-    transaction((cur) => log(patchRow(cur, 'externalSources', source.id, synced), retry ? 'Source sync retried' : 'Source synced', source.name))
-    toast.success('Sync finished. No new listings.')
-  }
+  // there is no real feed yet: a sync records that it ran and found nothing new
+  const syncOne = (source) => run(source.id, () => api.post(`/admin/external-sources/${source.id}/sync`), 'Sync finished. No new listings.')
 
-  const syncAll = () => {
-    const active = sources.filter(isOn)
-    if (active.length === 0) {
+  const syncAll = async () => {
+    if (!sources.some(isOn)) {
       toast.error('Enable a source first.')
       return
     }
-    transaction((cur) => {
-      let next = cur
-      for (const s of active) next = patchRow(next, 'externalSources', s.id, synced)
-      return log(next, 'All sources synced', `${active.length} sources`)
-    })
-    toast.success(`Synced ${active.length} source${active.length === 1 ? '' : 's'}. No new listings.`)
+    setBusyId('all')
+    try {
+      const { data: list, synced } = await api.post('/admin/external-sources/sync')
+      setData((d) => ({ ...d, data: list }))
+      toast.success(`Synced ${synced} source${synced === 1 ? '' : 's'}. No new listings.`)
+    } catch (err) {
+      toast.error(err.message)
+    } finally {
+      setBusyId(null)
+    }
   }
 
-  const saveSchedule = (schedule) => {
+  const saveSchedule = async (schedule) => {
     const source = configuring
-    transaction((cur) => log(patchRow(cur, 'externalSources', source.id, { schedule }), 'Source schedule changed', `${source.name} - ${schedule}`))
-    setConfiguring(null)
-    toast.success('Sync schedule saved.')
+    if (await run(source.id, () => api.patch(`/admin/external-sources/${source.id}`, { schedule }), 'Sync schedule saved.'))
+      setConfiguring(null)
   }
 
   return (
@@ -157,32 +168,43 @@ export default function ExternalSourcesPage() {
         title="External sources"
         subtitle="Manage approved sources used to import training listings."
         actions={
-          <Button variant="secondary" icon={RefreshCw} onClick={syncAll}>
+          <Button variant="secondary" icon={RefreshCw} loading={busyId === 'all'} onClick={syncAll}>
             Sync all sources
           </Button>
         }
       />
 
-      <div className="mb-5 flex flex-wrap gap-3">
-        <StatChip value={sources.filter(isOn).length} label="Enabled sources" />
-        <StatChip value={sources.reduce((sum, s) => sum + (s.imported ?? 0), 0)} label="Imported total" />
-        <StatChip value={sources.filter((s) => s.status === 'error').length} label="Sync issues" />
-      </div>
+      <LoadState loading={loading} error={error} onRetry={reload}>
+        <div className="mb-5 flex flex-wrap gap-3">
+          <StatChip value={sources.filter(isOn).length} label="Enabled sources" />
+          <StatChip value={sources.reduce((sum, s) => sum + (s.imported ?? 0), 0)} label="Imported total" />
+          <StatChip value={sources.filter((s) => s.status === 'error').length} label="Sync issues" />
+        </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {sources.map((source) => (
-          <SourceCard
-            key={source.id}
-            source={source}
-            onToggle={(on) => toggle(source, on)}
-            onSync={() => syncOne(source)}
-            onRetry={() => syncOne(source, true)}
-            onConfigure={() => setConfiguring(source)}
-          />
-        ))}
-      </div>
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {sources.map((source) => (
+            <SourceCard
+              key={source.id}
+              source={source}
+              busy={busyId === source.id || busyId === 'all'}
+              onToggle={(on) => toggle(source, on)}
+              onSync={() => syncOne(source)}
+              onRetry={() => syncOne(source)}
+              onConfigure={() => setConfiguring(source)}
+            />
+          ))}
+        </div>
+      </LoadState>
 
-      {configuring && <ConfigureModal key={configuring.id} source={configuring} onClose={() => setConfiguring(null)} onSave={saveSchedule} />}
+      {configuring && (
+        <ConfigureModal
+          key={configuring.id}
+          source={configuring}
+          busy={busyId === configuring.id}
+          onClose={() => setConfiguring(null)}
+          onSave={saveSchedule}
+        />
+      )}
     </>
   )
 }

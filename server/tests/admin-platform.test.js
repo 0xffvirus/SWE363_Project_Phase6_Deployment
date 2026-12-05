@@ -40,6 +40,29 @@ describe('external sources (FR-AD5)', () => {
     assert.ok(await AuditLog.exists({ action: 'Source schedule changed', details: 'LinkedIn Jobs - Every 6 hours' }))
   })
 
+  test('sync one (retry clears an error) and sync all; disabled sources are skipped', async () => {
+    const ok = await ExternalSource.create({ name: 'LinkedIn Jobs', url: 'https://linkedin.com/jobs' })
+    const failed = await ExternalSource.create({ name: 'Bayt', url: 'https://bayt.com', status: 'error', lastError: 'Timeout' })
+    const off = await ExternalSource.create({ name: 'Indeed', url: 'https://indeed.com', status: 'disabled' })
+
+    const one = await api.post(`/api/admin/external-sources/${ok.id}/sync`).set(admin.auth).expect(200)
+    assert.ok(one.body.lastSyncAt)
+    assert.ok(await AuditLog.exists({ action: 'Source synced', details: 'LinkedIn Jobs' }))
+
+    const retry = await api.post(`/api/admin/external-sources/${failed.id}/sync`).set(admin.auth).expect(200)
+    assert.equal(retry.body.status, 'enabled')
+    assert.equal(retry.body.lastError, null)
+    assert.ok(await AuditLog.exists({ action: 'Source sync retried', details: 'Bayt' }))
+
+    await api.post(`/api/admin/external-sources/${off.id}/sync`).set(admin.auth).expect(409)
+    await api.post(`/api/admin/external-sources/${missingId}/sync`).set(admin.auth).expect(404)
+
+    const all = await api.post('/api/admin/external-sources/sync').set(admin.auth).expect(200)
+    assert.equal(all.body.synced, 2)
+    assert.equal(all.body.data.find((s) => s.name === 'Indeed').lastSyncAt, null)
+    assert.ok(await AuditLog.exists({ action: 'All sources synced', details: '2 sources' }))
+  })
+
   test('validation, 404, 401 and 403', async () => {
     const source = await ExternalSource.create({ name: 'Bayt', url: 'https://bayt.com' })
     await api.patch(`/api/admin/external-sources/${source.id}`).set(admin.auth).send({ status: 'error' }).expect(400)

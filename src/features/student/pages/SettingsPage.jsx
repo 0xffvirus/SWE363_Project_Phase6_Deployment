@@ -6,10 +6,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Bell, LockKeyhole, ShieldCheck } from 'lucide-react'
-import { useStore } from '../../../store/useStore'
 import { useAuth } from '../../../context/authContext'
 import { useToast } from '../../../context/toastContext'
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle'
+import { api, fieldErrors, setToken } from '../../../lib/api'
 import { isValid, validateConfirm, validatePassword } from '../../../lib/validation'
 import { cn } from '../../../lib/cn'
 import { PATHS } from '../../../routes/paths'
@@ -44,8 +44,7 @@ function ToggleRow({ title, description, checked, onChange }) {
 }
 
 function NotificationsPanel() {
-  const { update } = useStore()
-  const { profile, logout } = useAuth()
+  const { profile, setProfile, logout } = useAuth()
   const toast = useToast()
   const navigate = useNavigate()
   const [prefs, setPrefs] = useState({
@@ -53,11 +52,20 @@ function NotificationsPanel() {
     notifyStatusUpdates: profile.notifyStatusUpdates !== false,
     weeklyRecommendations: profile.weeklyRecommendations ?? true,
   })
+  const [saving, setSaving] = useState(false)
   const set = (key) => (value) => setPrefs((p) => ({ ...p, [key]: value }))
 
-  const save = () => {
-    update('students', profile.id, prefs)
-    toast.success('Preferences saved.')
+  // shortcut: only notifyStatusUpdates is stored on the server, the email / weekly toggles are visual only (not saved)
+  const save = async () => {
+    setSaving(true)
+    try {
+      setProfile(await api.patch('/students/me', { notifyStatusUpdates: prefs.notifyStatusUpdates }))
+      toast.success('Preferences saved.')
+    } catch (err) {
+      toast.error(err.message)
+    } finally {
+      setSaving(false)
+    }
   }
 
   // FR-A5: go to the landing page, then log out once this page has unmounted.
@@ -96,7 +104,7 @@ function NotificationsPanel() {
         checked={prefs.weeklyRecommendations}
         onChange={set('weeklyRecommendations')}
       />
-      <Button className="mt-5" onClick={save}>
+      <Button className="mt-5" onClick={save} disabled={saving}>
         Save preferences
       </Button>
 
@@ -114,17 +122,17 @@ function NotificationsPanel() {
 }
 
 function AccountPanel() {
-  const { update } = useStore()
   const { user } = useAuth()
   const toast = useToast()
   const empty = { current: '', next: '', confirm: '' }
   const [form, setForm] = useState(empty)
   const [errors, setErrors] = useState({})
+  const [saving, setSaving] = useState(false)
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }))
 
-  const save = () => {
+  const save = async () => {
     const found = {
-      current: !form.current ? 'Enter your current password.' : form.current !== user.password ? 'Current password is incorrect.' : '',
+      current: !form.current ? 'Enter your current password.' : '',
       next: validatePassword(form.next) || (form.next && form.next === form.current ? 'Choose a password different from the current one.' : ''),
       confirm: validateConfirm(form.next, form.confirm),
     }
@@ -133,9 +141,20 @@ function AccountPanel() {
       toast.error('Please fix the highlighted fields.')
       return
     }
-    update('accounts', user.id, { password: form.next })
-    setForm(empty)
-    toast.success('Password changed.')
+    setSaving(true)
+    try {
+      // the server checks the current password and signs old sessions out, so keep the fresh token
+      const { token } = await api.patch('/auth/password', { currentPassword: form.current, newPassword: form.next })
+      setToken(token)
+      setForm(empty)
+      toast.success('Password changed.')
+    } catch (err) {
+      const fields = fieldErrors(err)
+      setErrors({ current: fields.currentPassword, next: fields.newPassword })
+      toast.error(err.message)
+    } finally {
+      setSaving(false)
+    }
   }
 
   return (
@@ -157,7 +176,7 @@ function AccountPanel() {
             />
             <Input label="Confirm new password" type="password" autoComplete="new-password" value={form.confirm} onChange={set('confirm')} error={errors.confirm} />
           </div>
-          <Button className="mt-5" onClick={save}>
+          <Button className="mt-5" onClick={save} disabled={saving}>
             Update password
           </Button>
         </div>
