@@ -5,10 +5,10 @@
 */
 import { useState } from 'react'
 import { X } from 'lucide-react'
-import { useStore } from '../../../store/useStore'
 import { useAuth } from '../../../context/authContext'
 import { useToast } from '../../../context/toastContext'
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle'
+import { api, fieldErrors } from '../../../lib/api'
 import { ACADEMIC_LEVELS, CITIES, MAJORS, TRAINING_TYPES, UNIVERSITIES } from '../../../lib/constants'
 import { isValid, required, validateGpa, validatePhone } from '../../../lib/validation'
 import { cn } from '../../../lib/cn'
@@ -62,14 +62,14 @@ function SectionCard({ id, title, subtitle, children }) {
 
 export default function StudentProfilePage() {
   useDocumentTitle('Your profile')
-  const { update } = useStore()
-  const { user, profile } = useAuth()
+  const { user, profile, setProfile, refresh } = useAuth()
   const toast = useToast()
 
   const [form, setForm] = useState(() => formFrom(profile))
   const [errors, setErrors] = useState({})
   const [skillInput, setSkillInput] = useState('')
   const [activeSection, setActiveSection] = useState('personal')
+  const [saving, setSaving] = useState(false)
 
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }))
   const setValue = (key, value) => setForm((f) => ({ ...f, [key]: value }))
@@ -94,7 +94,7 @@ export default function StudentProfilePage() {
     setSkillInput('')
   }
 
-  const save = () => {
+  const save = async () => {
     const found = {
       name: required(form.name, 'Full name is required.'),
       phone: form.phone.trim() ? validatePhone(form.phone) : '',
@@ -109,22 +109,33 @@ export default function StudentProfilePage() {
       return
     }
     const name = form.name.trim()
-    update('students', profile.id, {
-      name,
-      phone: form.phone.trim(),
-      bio: form.bio.trim(),
-      university: form.university,
-      academicLevel: form.academicLevel,
-      major: form.major,
-      graduationDate: fromMonth(form.graduationMonth),
-      gpa: form.gpa === '' ? null : Number(form.gpa),
-      gpaScale: Number(form.gpaScale),
-      skills: form.skills,
-      preferredCities: form.preferredCities,
-      preferredTypes: form.preferredTypes,
-    })
-    update('accounts', user.id, { name })
-    toast.success('Profile saved.')
+    setSaving(true)
+    try {
+      const updated = await api.patch('/students/me', {
+        name,
+        phone: form.phone.trim(),
+        bio: form.bio.trim(),
+        university: form.university,
+        academicLevel: form.academicLevel,
+        major: form.major,
+        graduationDate: fromMonth(form.graduationMonth),
+        gpa: form.gpa === '' ? null : Number(form.gpa),
+        gpaScale: Number(form.gpaScale),
+        skills: form.skills,
+        preferredCities: form.preferredCities,
+        preferredTypes: form.preferredTypes,
+      })
+      setProfile(updated)
+      // the server copies the name to the account; reload it so the navbar shows the new name
+      if (name !== user.name) refresh()
+      toast.success('Profile saved.')
+    } catch (err) {
+      const { graduationDate, ...fields } = fieldErrors(err)
+      setErrors({ ...fields, graduationMonth: graduationDate })
+      toast.error(err.message)
+    } finally {
+      setSaving(false)
+    }
   }
 
   return (
@@ -133,7 +144,11 @@ export default function StudentProfilePage() {
         eyebrow="Student workspace"
         title="Your profile"
         subtitle="Keep your information current to get more relevant matches."
-        actions={<Button onClick={save}>Save changes</Button>}
+        actions={
+          <Button onClick={save} disabled={saving}>
+            Save changes
+          </Button>
+        }
       />
 
       <div className="grid items-start gap-5 lg:grid-cols-[210px_1fr]">
@@ -293,7 +308,9 @@ export default function StudentProfilePage() {
           </SectionCard>
 
           <div className="flex justify-end">
-            <Button onClick={save}>Save changes</Button>
+            <Button onClick={save} disabled={saving}>
+              Save changes
+            </Button>
           </div>
         </div>
       </div>

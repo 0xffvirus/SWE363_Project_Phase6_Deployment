@@ -13,8 +13,9 @@ export const PATHS = {
   login: '/login',
   forgotPassword: '/forgot-password',
   resetPassword: (token) => `/reset-password/${token}`,
-  checkEmail: (accountId) => `/check-email/${accountId}`,
-  verifyEmail: (accountId) => `/verify-email/${accountId}`,
+  // the verify token rides in router state (demo, no email service): navigate(PATHS.checkEmail(email), { state: { verifyToken } })
+  checkEmail: (email) => `/check-email?email=${encodeURIComponent(email)}`,
+  verifyEmail: (token) => `/verify-email/${token}`,
   companyPending: '/company/pending',
 
   // student (Asim)

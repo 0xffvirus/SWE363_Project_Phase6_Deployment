@@ -32,7 +32,7 @@ Team 14 · SWE 363-01 · KFUPM
 | Auth | JWT (`Authorization: Bearer <token>`), passwords hashed with bcrypt |
 | Validation | zod schemas on every body, query string and URL parameter |
 | Security middleware | helmet (security headers), CORS allow-list, express-rate-limit on auth routes |
-| Logging | morgan |
+| Logging and compression | morgan, compression (gzip) |
 | Tests | Node's built-in test runner + supertest + mongodb-memory-server (a real MongoDB in memory, no setup) |
 
 ## Project structure
@@ -99,6 +99,7 @@ Set in `server/.env` (git-ignored; never commit it). `.env.example` lists them a
 | `PORT` | no | `5000` | HTTP port |
 | `NODE_ENV` | no | `development` | Internal error messages are shown only in `development`. Set `production` when deployed: it also turns on the HTTPS redirect |
 | `EXPOSE_DEV_TOKENS` | no | off | `true` = return email-verification and reset tokens in responses (there is no email service yet). Local use only; ignored in production |
+| `DEMO_VERIFY_LINKS` | no | off | `true` = return only the email-verification token, also in production, so a live demo without email can still verify sign-ups. Reset tokens are never returned this way |
 | `SEED_ADMIN_PASSWORD` | production seed only | - | Password for the seeded admin account, because the demo password is public |
 | `CLIENT_ORIGIN` | no | `http://localhost:5173` | Front-end origin(s) allowed by CORS, comma separated |
 
@@ -125,7 +126,7 @@ cd server
 npm test
 ```
 
-151 tests in 17 files, running in about 6 seconds. Every test file starts its own in-memory MongoDB (downloaded once on the first run, ~100 MB), so no database setup is needed and tests never touch your real data. The tests call the real HTTP endpoints with supertest and check status codes, response bodies, database state, notifications and audit entries.
+154 tests in 17 files, running in about 6 seconds. Every test file starts its own in-memory MongoDB (downloaded once on the first run, ~100 MB), so no database setup is needed and tests never touch your real data. The tests call the real HTTP endpoints with supertest and check status codes, response bodies, database state, notifications and audit entries.
 
 What is covered, per area: the happy path, missing/invalid token (401), wrong role or unapproved account (403), someone else's record (404), invalid input (400 with the failing fields), conflicts (409), and each business rule from the Phase 3 requirements (lockout after 5 wrong passwords, one application per posting, withdrawn applications never change, deadline reminders sent once, and so on). `tests/hardening.test.js` pins the fixes from our code review and security audit: races (applying while a posting closes, approving twice at once), account-state rules, resume privacy, CSV formula injection and input limits.
 
@@ -141,7 +142,7 @@ What is covered, per area: the happy path, missing/invalid token (401), wrong ro
 
 Roles: `student`, `company`, `admin`. Companies whose account is `pending` or `rejected` can log in and manage their profile, but cannot post or review applicants until an admin approves them.
 
-There is no email service yet. With `EXPOSE_DEV_TOKENS=true` (local only), endpoints that would email a link (verify email, reset password) return the one-time token in the response (`verifyToken`, `resetToken`) so the flow can be tried. Otherwise, and always in production, they never do.
+There is no email service yet. With `EXPOSE_DEV_TOKENS=true` (local only), endpoints that would email a link (verify email, reset password) return the one-time token in the response (`verifyToken`, `resetToken`) so the flow can be tried. Otherwise, and always in production, they never do. The one exception is `DEMO_VERIFY_LINKS=true`, which returns only `verifyToken` (it proves nothing about the inbox but grants no access to anyone else's account), so the live demo's sign-up flow works without email.
 
 ### Errors
 
@@ -229,8 +230,12 @@ Design choices:
 - Users only reach their own records; companies lose access to an applicant's resume once the student withdraws or is suspended.
 - Uploads: resumes must be real PDFs (≤ 5 MB), logos PNG/JPEG (≤ 2 MB). Request bodies are limited to 100 kB except on the two upload routes.
 - CSV export neutralises spreadsheet formulas (`=`, `+`, `-`, `@`).
-- helmet security headers, CORS limited to the front-end origin, regex input escaped before searching.
+- helmet security headers (CSP allows `data:`/`blob:` frames only, for the resume viewer), CORS limited to the front-end origin, regex input escaped before searching.
 - HTTPS: in production, plain HTTP requests are redirected to HTTPS (308). The app expects exactly one proxy in front of it (the host's), which `trust proxy` is set for.
+
+## Serving the front-end (Phase 6)
+
+When `dist/` exists in the repository root (`npm run build`), this server also serves the React app: `/assets/*` with a one-year immutable cache (file names carry a content hash), any other non-`/api` GET returns `index.html` for React Router, and a missing asset is a plain 404. Responses are gzip-compressed. The root [Dockerfile](../Dockerfile) builds both into one image; deployment steps are in the [root README](../README.md#deployment).
 
 ---
 
@@ -500,6 +505,7 @@ Common errors: **401** no / expired token · **403** wrong role or not approved 
 | GET | `/api/companies/me/listings` | `status` open\|closed\|removed, `sort` newest\|deadline\|applicants | `{ data, counts }`; every listing has `applicants` (non-withdrawn), `shortlisted`, `byStatus` (suspended students' applications hidden). `counts` = `{ all, open, closed, removed }` for the tabs. |
 | GET | `/api/companies/me/dashboard` | - | `{ stats, recentApplicants, performance, latestPostings }` |
 | GET | `/api/companies/me/applications` | `q` (student name), `status`, `listingId`, `page`, `limit` | Paginated applications of all own postings with `student` (profile, no resume or contact) and `listing { title, status }`. |
+| GET | `/api/companies/me/applications/:applicationId` | - | One applicant by application id alone; same body as `GET /api/listings/:id/applications/:applicationId`. `404` if it belongs to another company. |
 
 ```json
 // GET /api/companies/me/dashboard
@@ -588,6 +594,9 @@ Query: `role` (`student` | `company`), `status` (`active` | `unverified` | `pend
 { "data": [{ "id": "…", "role": "student", "name": "Nora", "email": "nora@iau.edu.sa", "status": "active", "createdAt": "…" }], "page": 1, "limit": 20, "total": 1, "totalPages": 1 }
 ```
 
+#### `GET /api/admin/users/:id`
+One student or company with its profile, for the users drawer. Student: `{ account, profile, applications }` (application count). Company: `{ account, profile, postings }` (posting count). `404` for admin accounts and unknown ids.
+
 #### `POST /api/admin/users/:id/suspend`
 Body: `{ "reason": "Spam" }` (required). Account → `suspended` with `suspendReason`; it is locked out at once.
 - student: all their applications get `archived: true`
@@ -637,7 +646,13 @@ Import → `rejected` (also "keep existing" in the compare view). Returns the im
 `{ "data": [{ "id": "…", "name": "Bayt", "url": "https://bayt.com", "schedule": "Daily", "status": "enabled", "lastSyncAt": null, "imported": 0, "lastError": null }] }`
 
 #### `PATCH /api/admin/external-sources/:id`
-Body (one or both): `status` (`enabled` | `disabled`), `schedule` (`Every 6 hours` | `Every 12 hours` | `Daily`). A disabled source imports nothing new; its listings stay. Returns the source. (Sync is not implemented: there is no real feed.)
+Body (one or both): `status` (`enabled` | `disabled`), `schedule` (`Every 6 hours` | `Every 12 hours` | `Daily`). A disabled source imports nothing new; its listings stay. Returns the source.
+
+#### `POST /api/admin/external-sources/:id/sync`
+Runs a sync now. There is no real feed yet, so it records the run: `lastSyncAt` is stamped and a failed source goes back to `enabled` with `lastError: null`. Audit: "Source synced" (or "Source sync retried" after a failure). Returns the source. `409` if the source is disabled.
+
+#### `POST /api/admin/external-sources/sync`
+The same for every source that is not disabled, with one audit entry ("All sources synced"). Returns `{ "data": [...all sources], "synced": 2 }`.
 
 ### Statistics (FR-AD6)
 

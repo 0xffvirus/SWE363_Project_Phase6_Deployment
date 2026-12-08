@@ -5,16 +5,15 @@
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ArrowLeft, ArrowRight, Bookmark, BriefcaseBusiness, CheckCircle2, Clock, ExternalLink, MapPin, PlusCircle } from 'lucide-react'
-import { useStore } from '../../../store/useStore'
-import { getListingCompany, getStudentApplication, isListingOpen } from '../../../store/selectors'
 import { useAuth } from '../../../context/authContext'
+import { useApi } from '../../../hooks/useApi'
 import { useSavedListings } from '../../../hooks/useSavedListings'
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle'
 import { APP_STATUS, LISTING_SOURCE, POSTING_STATUS, ROLES } from '../../../lib/constants'
-import { daysUntil, deadlineLabel, durationLabel, formatLongDate } from '../../../lib/format'
+import { daysUntil, deadlineLabel, durationLabel, formatLongDate, isListingOpen, listingCompany } from '../../../lib/format'
 import { cn } from '../../../lib/cn'
 import { PATHS } from '../../../routes/paths'
-import { Alert, Avatar, Badge, Button, EmptyState, StatusBadge } from '../../../components/ui'
+import { Alert, Avatar, Badge, Button, EmptyState, Spinner, StatusBadge } from '../../../components/ui'
 import LoginPromptModal from '../../../components/listings/LoginPromptModal'
 import CompanyProfileModal from '../components/CompanyProfileModal'
 
@@ -41,14 +40,36 @@ function OverviewRow({ label, value }) {
 export default function ListingDetailPage() {
   const { id } = useParams()
   const navigate = useNavigate()
-  const { db } = useStore()
-  const { user, role } = useAuth()
+  const { role } = useAuth()
+  const isStudent = role === ROLES.STUDENT
   const { isSaved, toggleSave, canSave } = useSavedListings()
   const [promptOpen, setPromptOpen] = useState(false)
   const [companyOpen, setCompanyOpen] = useState(false)
 
-  const listing = db.listings.find((l) => l.id === id)
-  useDocumentTitle(listing?.title ?? 'Listing not found')
+  const { data: listing, error, loading } = useApi(`/listings/${id}`)
+  // the student's own applications, to show "already applied" (there is at most one per listing)
+  const { data: mine } = useApi(isStudent ? '/applications' : null)
+  // how many open postings the company has, for the company profile modal
+  const { data: companyListings } = useApi(listing?.companyId ? '/listings' : null, { companyId: listing?.companyId, limit: 1 })
+  useDocumentTitle(listing?.title ?? (loading ? 'Listing' : 'Listing not found'))
+
+  if (loading) {
+    return (
+      <div className="container-page py-16">
+        <Spinner label="Loading listing" />
+      </div>
+    )
+  }
+
+  if (error && error.status !== 404) {
+    return (
+      <div className="container-page py-16">
+        <Alert tone="danger" title="Could not load this listing">
+          {error.message}
+        </Alert>
+      </div>
+    )
+  }
 
   if (!listing) {
     return (
@@ -62,15 +83,14 @@ export default function ListingDetailPage() {
     )
   }
 
-  const company = getListingCompany(db, listing)
+  const company = listingCompany(listing)
   const external = listing.source === LISTING_SOURCE.EXTERNAL
   const open = isListingOpen(listing)
   const removed = listing.status === POSTING_STATUS.REMOVED
-  const isStudent = role === ROLES.STUDENT
-  const application = isStudent ? getStudentApplication(db, user.id, listing.id) : null
+  const application = mine?.data.find((a) => a.listingId === listing.id) ?? null
   const saved = isSaved(listing.id)
   const closesSoon = open && daysUntil(listing.deadline) <= 3
-  const openCount = company?.id ? db.listings.filter((l) => l.companyId === company.id && isListingOpen(l)).length : 0
+  const openCount = companyListings?.total ?? 0
 
   const requireStudent = (action) => {
     if (!canSave) {

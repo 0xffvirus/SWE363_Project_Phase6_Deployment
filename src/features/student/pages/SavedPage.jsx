@@ -4,16 +4,14 @@
   closed / removed listing (greyed), empty.
 */
 import { Bookmark, Trash2 } from 'lucide-react'
-import { useStore } from '../../../store/useStore'
-import { getListing, getListingCompany, getStudentApplication, isListingOpen } from '../../../store/selectors'
-import { useAuth } from '../../../context/authContext'
+import { useApi } from '../../../hooks/useApi'
 import { useSavedListings } from '../../../hooks/useSavedListings'
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle'
 import { LISTING_SOURCE, POSTING_STATUS, RULES } from '../../../lib/constants'
-import { daysUntil, durationLabel, formatLongDate } from '../../../lib/format'
+import { daysUntil, durationLabel, formatLongDate, isListingOpen, listingCompany } from '../../../lib/format'
 import { cn } from '../../../lib/cn'
 import { PATHS } from '../../../routes/paths'
-import { Avatar, Badge, Button, EmptyState, PageHeader, StatusBadge, Toggle } from '../../../components/ui'
+import { Alert, Avatar, Badge, Button, EmptyState, PageHeader, Spinner, StatusBadge, Toggle } from '../../../components/ui'
 
 const SMALL_CAPS = 'text-[10px] tracking-wide uppercase'
 
@@ -59,7 +57,7 @@ function SavedCard({ saved, listing, company, application, onRemove, onReminder 
   return (
     <article className={cn('overflow-hidden rounded-xl border border-line bg-white', !open && 'opacity-60')}>
       <div className="flex gap-4 p-4 sm:p-5">
-        <Avatar name={companyName} text={companyName.length <= 3 ? companyName : undefined} src={company?.logo} />
+        <Avatar name={companyName} text={companyName.length <= 3 ? companyName : undefined} />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap gap-1.5">
             {!open && <Badge className={SMALL_CAPS}>Closed</Badge>}
@@ -113,17 +111,19 @@ function SavedCard({ saved, listing, company, application, onRemove, onReminder 
 
 export default function SavedPage() {
   useDocumentTitle('Saved opportunities')
-  const { db } = useStore()
-  const { user } = useAuth()
-  const { savedRows, toggleSave, setReminder } = useSavedListings()
-
-  const rows = [...savedRows].sort((a, b) => new Date(b.savedAt) - new Date(a.savedAt))
+  const { savedRows: rows, toggleSave, setReminder, loading, error } = useSavedListings()
+  // the student's applications, to show "You applied" on a saved listing
+  const { data: mine } = useApi('/applications')
 
   return (
     <div className="pb-4">
       <PageHeader eyebrow="Student workspace" title="Saved opportunities" subtitle="Keep track of opportunities you're considering." />
 
-      {rows.length === 0 ? (
+      {loading ? (
+        <Spinner label="Loading saved opportunities" />
+      ) : error ? (
+        <Alert tone="danger">{error.message}</Alert>
+      ) : rows.length === 0 ? (
         <div className="rounded-xl border border-line bg-white">
           <EmptyState
             icon={Bookmark}
@@ -135,16 +135,16 @@ export default function SavedPage() {
       ) : (
         <div className="flex flex-col gap-4">
           {rows.map((saved) => {
-            const listing = getListing(db, saved.listingId)
+            const listing = saved.listing ?? null
             return (
               <SavedCard
                 key={saved.id}
                 saved={saved}
                 listing={listing}
-                company={getListingCompany(db, listing)}
-                application={listing ? getStudentApplication(db, user.id, listing.id) : null}
+                company={listingCompany(listing)}
+                application={mine?.data.find((a) => a.listingId === saved.listingId) ?? null}
                 onRemove={() => toggleSave(saved.listingId)}
-                onReminder={(on) => setReminder(saved.id, on)}
+                onReminder={(on) => setReminder(saved.listingId, on)}
               />
             )
           })}

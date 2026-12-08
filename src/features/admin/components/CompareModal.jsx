@@ -2,7 +2,7 @@
 import { Badge, Button, Modal } from '../../../components/ui'
 import { formatLongDate, durationLabel } from '../../../lib/format'
 
-function Side({ badge, tone, title, company, rows, text, primary, onKeep }) {
+function Side({ badge, tone, title, company, rows, text, primary, busy, onKeep }) {
   return (
     <div className="flex flex-col rounded-xl border border-line bg-white p-5">
       <Badge tone={tone} className="self-start">
@@ -19,14 +19,14 @@ function Side({ badge, tone, title, company, rows, text, primary, onKeep }) {
         ))}
       </dl>
       {text && <p className="mt-3 text-xs leading-relaxed text-body">{text}</p>}
-      <Button className="mt-auto" fullWidth variant={primary ? 'primary' : 'secondary'} onClick={onKeep}>
+      <Button className="mt-auto" fullWidth variant={primary ? 'primary' : 'secondary'} disabled={busy} onClick={onKeep}>
         Keep this one
       </Button>
     </div>
   )
 }
 
-export default function CompareModal({ item, existing, companyName, onClose, onKeepImported, onKeepExisting }) {
+export default function CompareModal({ item, existing, companyName, busy, onClose, onKeepImported, onKeepExisting }) {
   return (
     <Modal open onClose={onClose} size="lg">
       <p className="eyebrow">Duplicate review</p>
@@ -46,6 +46,7 @@ export default function CompareModal({ item, existing, companyName, onClose, onK
             ['Link', item.externalUrl],
           ]}
           primary
+          busy={busy}
           onKeep={onKeepImported}
         />
         {existing ? (
@@ -61,6 +62,7 @@ export default function CompareModal({ item, existing, companyName, onClose, onK
               ['Status', existing.status],
             ]}
             text={existing.summary}
+            busy={busy}
             onKeep={onKeepExisting}
           />
         ) : (

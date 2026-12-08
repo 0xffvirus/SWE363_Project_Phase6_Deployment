@@ -10,7 +10,7 @@ import { useToast } from '../../../context/toastContext'
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle'
 import { timeAgo } from '../../../lib/format'
 import { cn } from '../../../lib/cn'
-import { Button, EmptyState, PageHeader, Tabs } from '../../../components/ui'
+import { Alert, Button, EmptyState, PageHeader, Spinner, Tabs } from '../../../components/ui'
 
 const ICON_BY_TYPE = { reminder: BellRing, status: ListChecks }
 
@@ -23,7 +23,7 @@ const FILTERS = {
 
 export default function NotificationsPage() {
   useDocumentTitle('Notifications')
-  const { items, unreadCount, markRead, markAllRead } = useNotifications()
+  const { items, unreadCount, loading, error, markRead, markAllRead } = useNotifications()
   const toast = useToast()
   const navigate = useNavigate()
   const [tab, setTab] = useState('all')
@@ -66,7 +66,11 @@ export default function NotificationsPage() {
       <Tabs value={tab} onChange={setTab} options={tabs} />
 
       <div className="mt-4 overflow-hidden rounded-xl border border-line bg-white">
-        {visible.length === 0 ? (
+        {loading ? (
+          <Spinner label="Loading notifications" className="p-5" />
+        ) : error ? (
+          <Alert tone="danger" className="m-4">{error.message}</Alert>
+        ) : visible.length === 0 ? (
           <EmptyState icon={Bell} title="You're all caught up." message="New updates about your applications will show up here." />
         ) : (
           <ul>

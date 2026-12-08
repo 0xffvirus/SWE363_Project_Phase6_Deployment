@@ -1,8 +1,10 @@
 /*
   Shortlist workspace (screen 16, FR-C7, FR-C8, FR-AI3, FR-AI4, FR-AI5).
-  Rendered by ApplicantsPage with two props:
+  Rendered by ApplicantsPage with three props:
     listing       the posting
     applications  every application of the posting, each { ...application, student }
+    onChange      reloads both after the shortlist is approved
+  Table changes show at once and are then saved through the shortlist-tables API.
 
   Three modes:
     1. posting open                -> lock card
@@ -22,12 +24,12 @@ import {
 } from '@dnd-kit/core'
 import { GripVertical } from 'lucide-react'
 import { ConfirmDialog } from '../../../components/ui'
-import { useStore } from '../../../store/useStore'
 import { useToast } from '../../../context/toastContext'
 import { useAiStatus } from '../../../hooks/useAiStatus'
-import { useAuth } from '../../../context/authContext'
-import { addAuditLog, setApplicationStatus } from '../../../store/actions'
-import { APP_STATUS, POSTING_STATUS } from '../../../lib/constants'
+import { useApi } from '../../../hooks/useApi'
+import { api } from '../../../lib/api'
+import { POSTING_STATUS } from '../../../lib/constants'
+import { LoadError, Loading } from '../components/RequestState'
 import { AI_LABEL, REASON_UNAVAILABLE, reasonFor } from './reasons'
 import AddToTableModal from './AddToTableModal'
 import ApplicantPool from './ApplicantPool'
@@ -45,9 +47,9 @@ import {
   makeTable,
   patchTable,
   removeFromTable,
+  saveTables,
   sortApplications,
   sortTable,
-  tablesForListing,
 } from './tableActions'
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
@@ -58,8 +60,7 @@ const pointerFirst = (args) => {
   return hits.length ? hits : rectIntersection(args)
 }
 
-export default function ShortlistWorkspace({ listing, applications }) {
-  const { db, transaction } = useStore()
+export default function ShortlistWorkspace({ listing, applications, onChange }) {
   const toast = useToast()
   const [sort, setSort] = useState('appliedAt')
   const [selected, setSelected] = useState(() => new Set())
@@ -69,7 +70,6 @@ export default function ShortlistWorkspace({ listing, applications }) {
   const [dragLabel, setDragLabel] = useState('')
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 })
   const [approving, setApproving] = useState(null)
-  const { user } = useAuth()
   const [showReasons, setShowReasons] = useState(false)
   const { aiAvailable } = useAiStatus()
   // FR-AI4 / FR-AI5: reasons are always labelled, and unavailable when the AI service is down
@@ -81,7 +81,8 @@ export default function ShortlistWorkspace({ listing, applications }) {
     useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 6 } }),
   )
 
-  const tables = tablesForListing(db, listing.id)
+  const tablesApi = useApi(listing.status === POSTING_STATUS.OPEN ? null : `/listings/${listing.id}/shortlist-tables`)
+  const tables = useMemo(() => tablesApi.data?.data ?? [], [tablesApi.data])
   const appsById = useMemo(() => Object.fromEntries(applications.map((a) => [a.id, a])), [applications])
   const poolApps = useMemo(
     () => sortApplications(applications, sort, { newestFirst: true }),
@@ -89,6 +90,8 @@ export default function ShortlistWorkspace({ listing, applications }) {
   )
 
   if (listing.status === POSTING_STATUS.OPEN) return <LockedCard />
+  if (tablesApi.error) return <LoadError error={tablesApi.error} onRetry={tablesApi.reload} />
+  if (!tablesApi.data) return <Loading />
 
   if (listing.shortlistApprovedAt) {
     return (
@@ -101,6 +104,22 @@ export default function ShortlistWorkspace({ listing, applications }) {
         )}
       </>
     )
+  }
+
+  // show a table change at once, then save it; when saving fails, show what the server has.
+  // Returns { localId: serverId } for new tables, or null on failure.
+  const commit = async (change) => {
+    const after = change({ shortlistTables: tables }).shortlistTables
+    tablesApi.setData({ data: after })
+    try {
+      const saved = await saveTables(listing.id, tables, after)
+      tablesApi.setData({ data: saved.tables })
+      return saved.ids
+    } catch (err) {
+      toast.error(err.message)
+      tablesApi.reload()
+      return null
+    }
   }
 
   // only applicants that can still be placed in a table
@@ -116,30 +135,25 @@ export default function ShortlistWorkspace({ listing, applications }) {
     })
   }
 
-  const createTable = (name) => {
-    transaction((cur) => insertTable(cur, makeTable(listing.id, name)))
-    toast.success(`Table "${name}" created.`)
+  const createTable = async (name) => {
     setNameModal(null)
+    if (await commit((cur) => insertTable(cur, makeTable(listing.id, name)))) toast.success(`Table "${name}" created.`)
   }
 
-  const renameTable = (table, name) => {
-    transaction((cur) => patchTable(cur, table.id, { name }))
-    toast.success('Table renamed.')
+  const renameTable = async (table, name) => {
     setNameModal(null)
+    if (await commit((cur) => patchTable(cur, table.id, { name }))) toast.success('Table renamed.')
   }
 
-  const addSelected = ({ tableId, newName }) => {
+  const addSelected = async ({ tableId, newName }) => {
     const ids = usableIds([...selected])
-    if (newName) {
-      transaction((cur) => insertTable(cur, makeTable(listing.id, newName, 'company', ids)))
-      toast.success(`Added ${plural(ids.length, 'applicant')} to ${newName}.`)
-    } else {
-      const table = tables.find((t) => t.id === tableId)
-      transaction((cur) => addToTable(cur, tableId, ids))
-      toast.success(`Added ${plural(ids.length, 'applicant')} to ${table?.name ?? 'the table'}.`)
-    }
+    const name = newName ?? tables.find((t) => t.id === tableId)?.name ?? 'the table'
     setSelected(new Set())
     setAddOpen(false)
+    const saved = await commit((cur) =>
+      newName ? insertTable(cur, makeTable(listing.id, newName, 'company', ids)) : addToTable(cur, tableId, ids),
+    )
+    if (saved) toast.success(`Added ${plural(ids.length, 'applicant')} to ${name}.`)
   }
 
   // which application ids a drag carries: ticked rows travel together (multi-select drag)
@@ -153,7 +167,7 @@ export default function ShortlistWorkspace({ listing, applications }) {
     return []
   }
 
-  const handleDragEnd = ({ active, over }) => {
+  const handleDragEnd = async ({ active, over }) => {
     setDragLabel('')
     if (!over || !String(over.id).startsWith('drop:')) return
     const targetId = String(over.id).slice(5)
@@ -165,8 +179,9 @@ export default function ShortlistWorkspace({ listing, applications }) {
     if (kind === 'table') {
       if (sourceId === targetId) return
       const source = tables.find((t) => t.id === sourceId)
-      transaction((cur) => addToTable(removeFromTable(cur, sourceId, ids), targetId, ids))
-      toast.success(`Moved ${appsById[ids[0]]?.student?.name ?? 'applicant'} from ${source?.name} to ${target.name}.`)
+      if (await commit((cur) => addToTable(removeFromTable(cur, sourceId, ids), targetId, ids))) {
+        toast.success(`Moved ${appsById[ids[0]]?.student?.name ?? 'applicant'} from ${source?.name} to ${target.name}.`)
+      }
       return
     }
     const fresh = ids.filter((id) => !target.applicationIds.includes(id))
@@ -174,9 +189,10 @@ export default function ShortlistWorkspace({ listing, applications }) {
       toast.info(`Already in ${target.name}.`)
       return
     }
-    transaction((cur) => addToTable(cur, targetId, fresh))
-    toast.success(`Added ${plural(fresh.length, 'applicant')} to ${target.name}.`)
     if (selected.has(String(active.id).slice(5))) setSelected(new Set())
+    if (await commit((cur) => addToTable(cur, targetId, fresh))) {
+      toast.success(`Added ${plural(fresh.length, 'applicant')} to ${target.name}.`)
+    }
   }
 
   const handleDragStart = ({ active, activatorEvent }) => {
@@ -198,51 +214,36 @@ export default function ShortlistWorkspace({ listing, applications }) {
     }
   }
 
-  const approveShortlist = () => {
+  // FR-C8: the server short-lists the members, rejects the other Under Review applicants and notifies them
+  const approveShortlist = async () => {
     const table = approving
-    const { shortlisted, others } = shortlistSplit(table)
-    if (shortlisted.length === 0) {
-      toast.error('This table has no Under Review applicants.')
-      setApproving(null)
-      return
-    }
-    const now = new Date().toISOString()
-    transaction((cur) => {
-      const current = cur.listings.find((l) => l.id === listing.id)
-      if (current?.shortlistApprovedAt) return cur // allowed once per posting
-      let next = setApplicationStatus(cur, shortlisted, APP_STATUS.SHORT_LISTED, 'Added to the shortlist')
-      next = setApplicationStatus(next, others, APP_STATUS.REJECTED, 'Not short-listed')
-      next = {
-        ...next,
-        listings: next.listings.map((l) => (l.id === listing.id ? { ...l, shortlistApprovedAt: now } : l)),
-        shortlistTables: next.shortlistTables.map((t) => (t.id === table.id ? { ...t, isShortlist: true } : t)),
-      }
-      return addAuditLog(next, {
-        action: 'Shortlist approved',
-        by: user?.name ?? 'Company',
-        details: `${listing.title} - ${shortlisted.length} short-listed`,
-      })
-    })
     setApproving(null)
-    toast.success('Shortlist approved.')
+    try {
+      await api.post(`/listings/${listing.id}/shortlist/approve`, { tableId: table.id })
+      toast.success('Shortlist approved.')
+      tablesApi.reload() // the chosen table is now marked as the shortlist
+      onChange()
+    } catch (err) {
+      toast.error(err.message)
+    }
   }
 
   const tableHandlers = (table) => ({
     onRename: () => setNameModal({ table }),
     onDelete: () => setDeleting(table),
-    onSort: (field) => {
-      transaction((cur) => sortTable(cur, table.id, field, appsById))
-      toast.success(`${table.name} sorted.`)
+    onSort: async (field) => {
+      if (await commit((cur) => sortTable(cur, table.id, field, appsById))) toast.success(`${table.name} sorted.`)
     },
     onToggleColumn: (key) => {
       const current = table.columns ?? DEFAULT_COLUMNS
       const columns = current.includes(key) ? current.filter((c) => c !== key) : [...current, key]
-      transaction((cur) => patchTable(cur, table.id, { columns }))
+      commit((cur) => patchTable(cur, table.id, { columns }))
     },
     onUseAsShortlist: () => setApproving(table),
-    onRemoveRow: (appId) => {
-      transaction((cur) => removeFromTable(cur, table.id, [appId]))
-      toast.info(`Removed ${appsById[appId]?.student?.name ?? 'applicant'} from ${table.name}.`)
+    onRemoveRow: async (appId) => {
+      if (await commit((cur) => removeFromTable(cur, table.id, [appId]))) {
+        toast.info(`Removed ${appsById[appId]?.student?.name ?? 'applicant'} from ${table.name}.`)
+      }
     },
   })
 
@@ -288,7 +289,7 @@ export default function ShortlistWorkspace({ listing, applications }) {
       </DndContext>
 
       <div className="mt-6">
-        <AssistantChat listing={listing} applications={applications} tables={tables} />
+        <AssistantChat listing={listing} applications={applications} tables={tables} commit={commit} />
       </div>
 
       {nameModal && (
@@ -334,10 +335,10 @@ export default function ShortlistWorkspace({ listing, applications }) {
         confirmLabel="Delete table"
         danger
         onCancel={() => setDeleting(null)}
-        onConfirm={() => {
-          transaction((cur) => deleteTable(cur, deleting.id))
-          toast.success('Table deleted.')
+        onConfirm={async () => {
+          const { id } = deleting
           setDeleting(null)
+          if (await commit((cur) => deleteTable(cur, id))) toast.success('Table deleted.')
         }}
       />
     </>

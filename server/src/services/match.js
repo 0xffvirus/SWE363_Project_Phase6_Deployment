@@ -1,5 +1,5 @@
 /*
-  Stand-in for the AI matching (FR-S3 / FR-AI2), same rules as the front-end (src/lib/match.js).
+  Stand-in for the AI matching (FR-S3 / FR-AI2), same rules as the Phase 4 front-end prototype's scorer.
   Points for major, skills overlap, preferred city, preferred training type and academic level.
    - students only see a label ("Strong match" / "Good match"), never the score
    - listings that exclude the student's major/level rank lower and never get "Strong match"

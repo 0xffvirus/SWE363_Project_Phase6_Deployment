@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { cn } from '../../lib/cn'
 import { initials } from '../../lib/format'
 
@@ -7,9 +8,10 @@ import { initials } from '../../lib/format'
  * <Avatar name="Aramco Digital" />                 // square, light grey
  * <Avatar name="Nora Alqahtani" round dark />      // round, teal
  * <Avatar name="stc" text="stc" />                 // custom text
- * <Avatar src={logoDataUrl} name="Tamara" />      // shows an uploaded logo
+ * <Avatar src={logoUrl} name="Tamara" />          // shows an uploaded logo, initials if it fails to load
  */
 export default function Avatar({ name = '', text, src, round = false, dark = false, size = 'md', className }) {
+  const [failedSrc, setFailedSrc] = useState(null)
   const sizes = { sm: 'size-8 text-[11px]', md: 'size-10 text-xs', lg: 'size-14 text-sm' }
   return (
     <div
@@ -22,7 +24,11 @@ export default function Avatar({ name = '', text, src, round = false, dark = fal
       )}
       aria-hidden="true"
     >
-      {src ? <img src={src} alt="" className="size-full object-cover" /> : (text ?? initials(name))}
+      {src && failedSrc !== src ? (
+        <img src={src} alt="" className="size-full object-cover" onError={() => setFailedSrc(src)} />
+      ) : (
+        (text ?? initials(name))
+      )}
     </div>
   )
 }

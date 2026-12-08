@@ -11,7 +11,8 @@ import { hashToken, randomToken, signToken } from '../utils/tokens.js'
 
 // There is no email service yet, so with EXPOSE_DEV_TOKENS=true (local only) the one-time token is returned
 // in the response and the front-end shows the "link". Otherwise, and always in production, it is never sent back.
-const devToken = (key, token) => (env.exposeDevTokens ? { [key]: token } : {})
+const devToken = (key, token) =>
+  env.exposeDevTokens || (key === 'verifyToken' && env.demoVerifyLinks) ? { [key]: token } : {}
 
 async function loadProfile(account) {
   if (account.role === ROLES.STUDENT) return Student.findById(account._id)

@@ -1,4 +1,4 @@
-// FR-C9: export the short-listed applicants as CSV or Excel with a choice of columns
+// FR-C9: export the short-listed applicants as CSV with a choice of columns (the server builds the file)
 import { useState } from 'react'
 import { Upload } from 'lucide-react'
 import { Button, Checkbox, Modal } from '../../../components/ui'
@@ -15,13 +15,7 @@ const EXPORT_COLUMNS = [
   { key: 'resume', label: 'Resume link' },
 ]
 
-const FORMATS = [
-  { value: 'csv', label: 'CSV' },
-  { value: 'excel', label: 'Excel' },
-]
-
-export default function ExportModal({ open, onClose, onDownload }) {
-  const [format, setFormat] = useState('csv')
+export default function ExportModal({ open, busy = false, onClose, onDownload }) {
   const [keys, setKeys] = useState(() => EXPORT_COLUMNS.map((c) => c.key))
   const [error, setError] = useState('')
 
@@ -35,7 +29,7 @@ export default function ExportModal({ open, onClose, onDownload }) {
       setError('Select at least one column.')
       return
     }
-    onDownload({ format, columns: EXPORT_COLUMNS.filter((c) => keys.includes(c.key)) })
+    onDownload({ columns: EXPORT_COLUMNS.filter((c) => keys.includes(c.key)) })
   }
 
   return (
@@ -45,34 +39,10 @@ export default function ExportModal({ open, onClose, onDownload }) {
           <Upload className="size-5" />
         </div>
         <h2 className="mt-3 text-2xl font-bold">Export short-listed applicants</h2>
-        <p className="mt-1 text-sm text-muted">Choose a format and the columns to include.</p>
+        <p className="mt-1 text-sm text-muted">Choose the columns to include in the CSV file.</p>
       </div>
 
-      <fieldset className="mt-5">
-        <legend className="text-[13px] font-semibold text-ink">File format</legend>
-        <div className="mt-2 grid grid-cols-2 gap-2">
-          {FORMATS.map((f) => (
-            <label
-              key={f.value}
-              className={cn(
-                'flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2.5 text-sm',
-                format === f.value ? 'border-primary bg-primary-soft/50 font-semibold text-ink' : 'border-line text-body',
-              )}
-            >
-              <input
-                type="radio"
-                name="export-format"
-                className="accent-primary"
-                checked={format === f.value}
-                onChange={() => setFormat(f.value)}
-              />
-              {f.label}
-            </label>
-          ))}
-        </div>
-      </fieldset>
-
-      <fieldset className={cn('mt-4 rounded-lg border px-4 pt-2 pb-3', error ? 'border-danger/50' : 'border-line')}>
+      <fieldset className={cn('mt-5 rounded-lg border px-4 pt-2 pb-3', error ? 'border-danger/50' : 'border-line')}>
         <legend className="px-1 text-[13px] font-semibold text-ink">Columns</legend>
         <div className="grid grid-cols-2 gap-x-4 gap-y-2">
           {EXPORT_COLUMNS.map((c) => (
@@ -86,7 +56,7 @@ export default function ExportModal({ open, onClose, onDownload }) {
         </p>
       )}
 
-      <Button fullWidth size="lg" className="mt-5" onClick={download}>
+      <Button fullWidth size="lg" className="mt-5" onClick={download} loading={busy}>
         Download
       </Button>
     </Modal>

@@ -5,14 +5,13 @@
 */
 import { useParams } from 'react-router-dom'
 import { Download, FileText, Mail, Phone, User } from 'lucide-react'
-import { useStore } from '../../../store/useStore'
-import { useAuth } from '../../../context/authContext'
+import { useApi } from '../../../hooks/useApi'
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle'
-import { getApplication, getListing, getStudent } from '../../../store/selectors'
 import { APP_STATUS } from '../../../lib/constants'
 import { formatDate } from '../../../lib/format'
 import { PATHS } from '../../../routes/paths'
-import { Alert, Avatar, Badge, Button, Card, EmptyState, PageHeader, StatusBadge } from '../../../components/ui'
+import { Alert, Avatar, Badge, Button, Card, EmptyState, PageHeader, Spinner, StatusBadge } from '../../../components/ui'
+import { LoadError, Loading } from '../components/RequestState'
 
 function DetailRow({ label, children }) {
   return (
@@ -25,17 +24,19 @@ function DetailRow({ label, children }) {
 
 export default function ApplicantDetailPage() {
   const { applicationId } = useParams()
-  const { db } = useStore()
-  const { user } = useAuth()
+  // { ...application, student, listing: { id, title, status }, questions: [{ id, text, answer }] }
+  const { data: application, error, reload } = useApi(`/companies/me/applications/${applicationId}`)
+  const student = application?.student
+  const listing = application?.listing
+  // a withdrawn application keeps its record but the resume is no longer shared
+  const resume = application?.status !== APP_STATUS.WITHDRAWN ? student?.resume : null
+  const file = useApi(resume ? `/listings/${listing.id}/applications/${applicationId}/resume` : null)
 
-  const application = getApplication(db, applicationId)
-  const listing = application ? getListing(db, application.listingId) : null
-  const student = application ? getStudent(db, application.studentId) : null
-  const canView = Boolean(application && listing && student && listing.companyId === user.id)
+  useDocumentTitle(student?.name ?? 'Applicant')
 
-  useDocumentTitle(canView ? student.name : 'Applicant')
-
-  if (!canView) {
+  if (error && error.status !== 404) return <LoadError error={error} onRetry={reload} />
+  if (!error && !application) return <Loading />
+  if (!student) {
     return (
       <div className="rounded-xl border border-line bg-white">
         <EmptyState
@@ -48,10 +49,9 @@ export default function ApplicantDetailPage() {
     )
   }
 
-  const resume = student.resume
-  const resumeSrc = resume?.dataUrl ?? '/sample-resume.pdf'
-  const resumeName = resume?.fileName ?? 'resume.pdf'
-  const answers = application.answers ?? {}
+  // dataUrl null = a seeded sample resume
+  const resumeSrc = file.data ? (file.data.dataUrl ?? '/sample-resume.pdf') : null
+  const resumeName = file.data?.fileName ?? 'resume.pdf'
 
   return (
     <div className="pb-4">
@@ -129,12 +129,12 @@ export default function ApplicantDetailPage() {
 
         <div className="flex min-w-0 flex-col gap-5">
           <Card title="Screening answers" subtitle={`Submitted ${formatDate(application.appliedAt)}`}>
-            {listing.screeningQuestions?.length > 0 ? (
+            {application.questions?.length > 0 ? (
               <div className="flex flex-col gap-4">
-                {listing.screeningQuestions.map((question) => (
+                {application.questions.map((question) => (
                   <div key={question.id} className="border-t border-line pt-3 first:border-0 first:pt-0">
                     <p className="text-sm font-semibold text-ink">{question.text}</p>
-                    <p className="mt-1 text-sm whitespace-pre-line text-body">{answers[question.id] || 'No answer provided.'}</p>
+                    <p className="mt-1 text-sm whitespace-pre-line text-body">{question.answer || 'No answer provided.'}</p>
                   </div>
                 ))}
               </div>
@@ -147,7 +147,7 @@ export default function ApplicantDetailPage() {
             title="Resume"
             subtitle={resume ? resume.fileName : 'No resume uploaded.'}
             action={
-              resume && (
+              resumeSrc && (
                 <a
                   href={resumeSrc}
                   download={resumeName}
@@ -158,7 +158,11 @@ export default function ApplicantDetailPage() {
               )
             }
           >
-            {resume ? (
+            {file.error ? (
+              <p className="text-sm text-danger">{file.error.message}</p>
+            ) : resume && !resumeSrc ? (
+              <Spinner label="Loading resume..." className="py-10" />
+            ) : resume ? (
               <iframe src={resumeSrc} title="Resume" className="h-[640px] w-full rounded-lg border border-line" />
             ) : (
               <div className="flex flex-col items-center rounded-lg border border-dashed border-line px-4 py-10 text-center">

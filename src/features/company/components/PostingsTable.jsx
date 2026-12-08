@@ -1,13 +1,11 @@
 import { useState } from 'react'
-import { useStore } from '../../../store/useStore'
 import { useToast } from '../../../context/toastContext'
-import { closePosting } from '../../../store/actions'
+import { api, fieldErrors } from '../../../lib/api'
 import { POSTING_STATUS } from '../../../lib/constants'
 import { formatDate, deadlineLabel } from '../../../lib/format'
 import { PATHS } from '../../../routes/paths'
 import { Badge, Button, ConfirmDialog, Input, Modal, Table, Td, Th } from '../../../components/ui'
-import { dateInputToIso, shortlistedCount, toDateInput, validateDeadline } from '../utils/postings'
-import { countActiveApplicants } from '../../../store/selectors'
+import { dateInputToIso, toDateInput, validateDeadline } from '../utils/postings'
 
 const statusTone = {
   [POSTING_STATUS.OPEN]: 'teal',
@@ -18,20 +16,31 @@ const statusTone = {
 /*
   The table on "My postings" and on the company dashboard.
   It owns the close / reopen dialogs so both pages get the same behaviour.
+  listings come from the API with `applicants` and `shortlisted` counts; onChange reloads them.
 */
-export default function PostingsTable({ listings, db }) {
-  const { update, transaction } = useStore()
+export default function PostingsTable({ listings, onChange }) {
   const toast = useToast()
   const [closing, setClosing] = useState(null)
   const [reopening, setReopening] = useState(null)
   const [deadline, setDeadline] = useState('')
   const [deadlineError, setDeadlineError] = useState('')
+  const [busyId, setBusyId] = useState(null)
 
-  const close = () => {
+  // the server moves Applied -> Under Review and notifies everyone
+  const close = async () => {
     if (!closing) return
-    transaction((current) => closePosting(current, closing.id, 'Closed by company'))
-    toast.success('Posting closed.')
+    const { id } = closing
     setClosing(null)
+    setBusyId(id)
+    try {
+      await api.post(`/listings/${id}/close`)
+      toast.success('Posting closed.')
+      onChange?.()
+    } catch (err) {
+      toast.error(err.message)
+    } finally {
+      setBusyId(null)
+    }
   }
 
   const openReopen = (listing) => {
@@ -40,7 +49,7 @@ export default function PostingsTable({ listings, db }) {
     setDeadlineError('')
   }
 
-  const reopen = () => {
+  const reopen = async () => {
     if (!reopening) return
     const error = validateDeadline(deadline, toDateInput(reopening.startDate), {
       requiredMessage: 'Choose a new application deadline.',
@@ -49,12 +58,19 @@ export default function PostingsTable({ listings, db }) {
       setDeadlineError(error)
       return
     }
-    update('listings', reopening.id, {
-      status: POSTING_STATUS.OPEN,
-      deadline: dateInputToIso(deadline, 23),
-    })
-    toast.success('Posting reopened.')
-    setReopening(null)
+    setBusyId(reopening.id)
+    try {
+      await api.post(`/listings/${reopening.id}/reopen`, { deadline: dateInputToIso(deadline, 23) })
+      toast.success('Posting reopened.')
+      setReopening(null)
+      onChange?.()
+    } catch (err) {
+      const message = fieldErrors(err).deadline
+      if (message) setDeadlineError(message)
+      else toast.error(err.message)
+    } finally {
+      setBusyId(null)
+    }
   }
 
   return (
@@ -75,7 +91,7 @@ export default function PostingsTable({ listings, db }) {
             const open = listing.status === POSTING_STATUS.OPEN
             const closed = listing.status === POSTING_STATUS.CLOSED
             const removed = listing.status === POSTING_STATUS.REMOVED
-            const shortlisted = shortlistedCount(db, listing.id)
+            const shortlisted = listing.shortlisted
 
             return (
               <tr key={listing.id} className="align-top">
@@ -103,7 +119,7 @@ export default function PostingsTable({ listings, db }) {
                   <p>{formatDate(listing.deadline)}</p>
                   {open && <p className="mt-0.5 text-[11px] text-muted">{deadlineLabel(listing.deadline)}</p>}
                 </Td>
-                <Td className="text-sm font-semibold">{countActiveApplicants(db, listing.id)}</Td>
+                <Td className="text-sm font-semibold">{listing.applicants}</Td>
                 <Td className="text-sm">{shortlisted || '—'}</Td>
                 <Td>
                   <div className="flex min-w-[185px] flex-wrap justify-end gap-1.5">
@@ -112,7 +128,7 @@ export default function PostingsTable({ listings, db }) {
                         <Button variant="secondary" size="sm" to={PATHS.company.editPosting(listing.id)}>
                           Edit
                         </Button>
-                        <Button variant="secondary" size="sm" onClick={() => setClosing(listing)}>
+                        <Button variant="secondary" size="sm" loading={busyId === listing.id} onClick={() => setClosing(listing)}>
                           Close
                         </Button>
                         <Button size="sm" to={PATHS.company.applicants(listing.id)}>
@@ -122,7 +138,7 @@ export default function PostingsTable({ listings, db }) {
                     )}
                     {closed && (
                       <>
-                        <Button variant="secondary" size="sm" onClick={() => openReopen(listing)}>
+                        <Button variant="secondary" size="sm" disabled={busyId === listing.id} onClick={() => openReopen(listing)}>
                           Reopen
                         </Button>
                         {listing.shortlistApprovedAt ? (
@@ -170,7 +186,9 @@ export default function PostingsTable({ listings, db }) {
             <Button variant="secondary" onClick={() => setReopening(null)}>
               Cancel
             </Button>
-            <Button onClick={reopen}>Reopen posting</Button>
+            <Button onClick={reopen} loading={Boolean(busyId)}>
+              Reopen posting
+            </Button>
           </>
         }
       >

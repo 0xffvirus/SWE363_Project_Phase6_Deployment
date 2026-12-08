@@ -6,15 +6,13 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Briefcase, ChevronRight, Plus, Search } from 'lucide-react'
-import { useStore } from '../../../store/useStore'
-import { useAuth } from '../../../context/authContext'
+import { useApi } from '../../../hooks/useApi'
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle'
-import { getStudent } from '../../../store/selectors'
 import { APP_STATUS_LIST, POSTING_STATUS } from '../../../lib/constants'
 import { formatDate } from '../../../lib/format'
 import { PATHS } from '../../../routes/paths'
-import { Avatar, Badge, Button, Card, EmptyState, Input, PageHeader, StatusBadge } from '../../../components/ui'
-import { companyApplications, countByStatus, postingsForCompany } from '../utils/postings'
+import { Avatar, Badge, Button, Card, EmptyState, Input, PageHeader, Spinner, StatusBadge } from '../../../components/ui'
+import { LoadError, Loading } from '../components/RequestState'
 
 const statusOrder = {
   [POSTING_STATUS.OPEN]: 0,
@@ -30,25 +28,16 @@ const postingTone = {
 
 export default function AllApplicantsPage() {
   useDocumentTitle('Applicants')
-  const { db } = useStore()
-  const { user } = useAuth()
   const [query, setQuery] = useState('')
+  const { data, error, reload } = useApi('/companies/me/listings')
 
-  const listings = [...postingsForCompany(db, user.id)].sort(
+  const listings = [...(data?.data ?? [])].sort(
     (a, b) => (statusOrder[a.status] ?? 3) - (statusOrder[b.status] ?? 3) || new Date(b.postedAt) - new Date(a.postedAt),
   )
 
-  const q = query.trim().toLowerCase()
-  const matches = q
-    ? companyApplications(db, user.id)
-        .filter((application) => !application.archived)
-        .map((application) => ({
-          application,
-          student: getStudent(db, application.studentId),
-          listing: db.listings.find((listing) => listing.id === application.listingId),
-        }))
-        .filter(({ student }) => student?.name.toLowerCase().includes(q))
-    : []
+  const q = query.trim()
+  const search = useApi(q ? '/companies/me/applications' : null, { q, limit: 20 })
+  const matches = search.data?.data ?? []
 
   return (
     <div className="pb-4">
@@ -63,7 +52,11 @@ export default function AllApplicantsPage() {
         }
       />
 
-      {listings.length === 0 ? (
+      {error ? (
+        <LoadError error={error} onRetry={reload} />
+      ) : !data ? (
+        <Loading />
+      ) : listings.length === 0 ? (
         <div className="rounded-xl border border-line bg-white">
           <EmptyState
             icon={Briefcase}
@@ -91,11 +84,15 @@ export default function AllApplicantsPage() {
 
           {q && (
             <Card className="mb-5" title="Matching applicants" subtitle={`Names containing “${query.trim()}”`}>
-              {matches.length === 0 ? (
+              {search.error ? (
+                <p className="py-3 text-sm text-danger">{search.error.message}</p>
+              ) : search.loading ? (
+                <Spinner label="Searching..." className="py-3" />
+              ) : matches.length === 0 ? (
                 <p className="py-3 text-sm text-muted">No applicants match this name.</p>
               ) : (
                 <ul>
-                  {matches.slice(0, 20).map(({ application, student, listing }) => (
+                  {matches.map(({ student, listing, ...application }) => (
                     <li key={application.id} className="border-t border-line first:border-0">
                       <Link
                         to={PATHS.company.applicant(application.id)}
@@ -118,10 +115,8 @@ export default function AllApplicantsPage() {
 
           <div className="flex flex-col gap-4">
             {listings.map((listing) => {
-              const applications = db.applications.filter(
-                (application) => application.listingId === listing.id && !application.archived,
-              )
-              const counts = countByStatus(applications)
+              const counts = listing.byStatus
+              const total = Object.values(counts).reduce((sum, n) => sum + n, 0)
 
               return (
                 <Card
@@ -139,7 +134,7 @@ export default function AllApplicantsPage() {
                     </div>
                   }
                 >
-                  {applications.length === 0 ? (
+                  {total === 0 ? (
                     <p className="py-2 text-sm text-muted">No applications yet.</p>
                   ) : (
                     <div className="flex flex-wrap gap-2">

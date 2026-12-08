@@ -1,8 +1,9 @@
 /*
-  Pure helpers for the shortlist tables (FR-C7).
-  Every function that changes data takes the whole db and returns a NEW db,
-  so it can be used inside transaction() from useStore().
+  Helpers for the shortlist tables (FR-C7).
+  Every function that changes tables takes { shortlistTables } and returns a NEW one,
+  so a change can be shown at once and then saved with saveTables(listingId, before, after).
 */
+import { api } from '../../../lib/api'
 import { APP_STATUS, RULES } from '../../../lib/constants'
 import { makeId } from '../../../lib/ids'
 
@@ -60,12 +61,6 @@ export function sortApplications(apps, field, { newestFirst = false } = {}) {
 
 export const isWithdrawn = (app) => app.status === APP_STATUS.WITHDRAWN
 export const isUnderReview = (app) => app.status === APP_STATUS.UNDER_REVIEW
-
-export function tablesForListing(db, listingId) {
-  return (db.shortlistTables ?? [])
-    .filter((t) => t.listingId === listingId)
-    .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt))
-}
 
 // returns an error message, or '' when the name is fine
 export function validateTableName(name, tables, ignoreId = null) {
@@ -142,4 +137,33 @@ export function sortTable(db, tableId, field, appsById) {
   const rows = table.applicationIds.map((id) => appsById[id]).filter(Boolean)
   const order = sortApplications(rows, field).map((a) => a.id)
   return mapTable(setTableOrder(db, tableId, order), tableId, () => ({ sortBy: field }))
+}
+
+const SAVED_FIELDS = ['name', 'applicationIds', 'columns', 'sortBy']
+const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+
+/*
+  Save what changed between two table lists: new tables are created, changed ones patched,
+  missing ones deleted. Returns { tables, ids } where ids maps a new table's local id to its server id.
+*/
+export async function saveTables(listingId, before, after) {
+  const base = `/listings/${listingId}/shortlist-tables`
+  const old = new Map(before.map((t) => [t.id, t]))
+  const ids = {}
+  const tables = []
+  for (const table of after) {
+    const prev = old.get(table.id)
+    if (!prev) {
+      const { name, applicationIds, createdBy } = table
+      const created = await api.post(base, { name, applicationIds, createdBy })
+      ids[table.id] = created.id
+      tables.push(created)
+      continue
+    }
+    const patch = Object.fromEntries(SAVED_FIELDS.filter((f) => !same(prev[f], table[f])).map((f) => [f, table[f]]))
+    tables.push(Object.keys(patch).length ? await api.patch(`${base}/${table.id}`, patch) : table)
+  }
+  const kept = new Set(after.map((t) => t.id))
+  for (const table of before) if (!kept.has(table.id)) await api.del(`${base}/${table.id}`)
+  return { tables: tables.sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt)), ids }
 }

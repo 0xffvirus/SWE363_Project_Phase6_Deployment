@@ -1,12 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { APP_STATUS, POSTING_STATUS } from '../../../lib/constants.js'
+import { POSTING_STATUS } from '../../../lib/constants.js'
 import {
   EMPTY_POSTING_FORM,
-  countByStatus,
   filterPostings,
   formToPayload,
-  sortPostings,
   splitLines,
   toDateInput,
   validateDeadline,
@@ -90,34 +88,4 @@ test('filterPostings filters by tab and search text', () => {
   assert.equal(filterPostings(listings, POSTING_STATUS.OPEN).length, 1)
   assert.equal(filterPostings(listings, 'all', 'data').length, 1)
   assert.equal(filterPostings(listings, 'all', 'nothing').length, 0)
-})
-
-test('sortPostings sorts newest, deadline and most applicants', () => {
-  const db = {
-    applications: [
-      { listingId: 'old', status: APP_STATUS.APPLIED },
-      { listingId: 'new', status: APP_STATUS.APPLIED },
-      { listingId: 'new', status: APP_STATUS.APPLIED },
-      { listingId: 'new', status: APP_STATUS.WITHDRAWN },
-    ],
-  }
-  const listings = [
-    { id: 'old', postedAt: '2026-01-01T00:00:00.000Z', deadline: '2026-02-01T00:00:00.000Z' },
-    { id: 'new', postedAt: '2026-03-01T00:00:00.000Z', deadline: '2026-04-01T00:00:00.000Z' },
-  ]
-  assert.deepEqual(sortPostings(listings, 'newest', db).map((l) => l.id), ['new', 'old'])
-  assert.deepEqual(sortPostings(listings, 'deadline', db).map((l) => l.id), ['old', 'new'])
-  assert.deepEqual(sortPostings(listings, 'applicants', db).map((l) => l.id), ['new', 'old'])
-})
-
-test('countByStatus counts every application status and ignores unknown values', () => {
-  const counts = countByStatus([
-    { status: APP_STATUS.APPLIED },
-    { status: APP_STATUS.APPLIED },
-    { status: APP_STATUS.SHORT_LISTED },
-    { status: 'Unknown' },
-  ])
-  assert.equal(counts[APP_STATUS.APPLIED], 2)
-  assert.equal(counts[APP_STATUS.SHORT_LISTED], 1)
-  assert.equal(counts[APP_STATUS.REJECTED], 0)
 })

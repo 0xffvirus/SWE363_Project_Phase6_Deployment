@@ -35,6 +35,7 @@ export default function LoginPage() {
   const [remember, setRemember] = useState(true)
   const [errors, setErrors] = useState({})
   const [banner, setBanner] = useState(null) // { tone, title, text, action }
+  const [pending, setPending] = useState(false)
 
   const next = params.get('next')
 
@@ -48,7 +49,7 @@ export default function LoginPage() {
     setBanner(null)
   }
 
-  const submit = (e) => {
+  const submit = async (e) => {
     e.preventDefault()
     const found = { email: validateEmail(email), password: password ? '' : 'Password is required.' }
     if (found.email || found.password) {
@@ -56,12 +57,13 @@ export default function LoginPage() {
       return
     }
 
-    const result = login(email, password)
+    setPending(true)
+    const result = await login(email, password)
+    setPending(false)
     if (!result.ok) {
       setErrors({})
       if (result.code === 'invalid') {
-        const hint = result.attemptsLeft && result.attemptsLeft <= 2 ? ` ${result.attemptsLeft} attempt${result.attemptsLeft === 1 ? '' : 's'} left.` : ''
-        setErrors({ password: result.message + hint })
+        setErrors({ password: result.message })
         setBanner(null)
       } else if (result.code === 'locked') {
         setBanner({ tone: 'danger', title: 'Account temporarily locked', text: result.message })
@@ -73,7 +75,7 @@ export default function LoginPage() {
           title: 'Verify your email first',
           text: 'We sent you a verification link when you signed up.',
           action: (
-            <Link to={PATHS.checkEmail(result.account.id)} className="text-xs font-semibold whitespace-nowrap text-primary hover:underline">
+            <Link to={PATHS.checkEmail(email.trim())} className="text-xs font-semibold whitespace-nowrap text-primary hover:underline">
               Resend link
             </Link>
           ),
@@ -99,7 +101,9 @@ export default function LoginPage() {
               type="button"
               onClick={() => fillDemo(account)}
               className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                email === account.email ? 'border-primary bg-primary-soft text-primary' : 'border-line bg-white text-body hover:border-primary/40'
+                email === account.email
+                  ? 'border-primary bg-primary-soft text-primary'
+                  : 'border-line bg-white text-body hover:border-primary/40'
               }`}
             >
               {account.label}
@@ -147,12 +151,22 @@ export default function LoginPage() {
             Forgot password?
           </Link>
         </div>
-        <Button type="submit" size="lg" fullWidth className="mt-1" disabled={banner?.tone === 'danger' && banner.title.includes('locked')}>
+        <Button
+          type="submit"
+          size="lg"
+          fullWidth
+          className="mt-1"
+          loading={pending}
+          disabled={banner?.tone === 'danger' && banner.title.includes('locked')}
+        >
           Log in
         </Button>
         <p className="text-center text-sm text-body">
           New to InternConnect?{' '}
-          <Link to={next ? `${PATHS.signup}?next=${encodeURIComponent(next)}` : PATHS.signup} className="font-semibold text-primary hover:underline">
+          <Link
+            to={next ? `${PATHS.signup}?next=${encodeURIComponent(next)}` : PATHS.signup}
+            className="font-semibold text-primary hover:underline"
+          >
             Create an account
           </Link>
         </p>

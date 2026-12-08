@@ -5,17 +5,14 @@
 */
 import { Link } from 'react-router-dom'
 import { ArrowRight, FileText } from 'lucide-react'
-import { useStore } from '../../../store/useStore'
-import { companyNameOf, getApplicationsForStudent, getListing, getListingCompany, getOpenListings, isListingOpen } from '../../../store/selectors'
 import { useAuth } from '../../../context/authContext'
+import { useApi } from '../../../hooks/useApi'
 import { useSavedListings } from '../../../hooks/useSavedListings'
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle'
-import { RULES } from '../../../lib/constants'
-import { daysUntil, deadlineLabel, greeting } from '../../../lib/format'
-import { recommendListings } from '../../../lib/match'
+import { daysUntil, deadlineLabel, greeting, isListingOpen, listingCompany } from '../../../lib/format'
 import { cn } from '../../../lib/cn'
 import { PATHS } from '../../../routes/paths'
-import { Button, Card, EmptyState, PageHeader, Spinner, StatusBadge } from '../../../components/ui'
+import { Alert, Button, Card, EmptyState, PageHeader, Spinner, StatusBadge } from '../../../components/ui'
 import ListingCard from '../../../components/listings/ListingCard'
 import ProfileCompletionBanner from '../components/ProfileCompletionBanner'
 import ActivityRow from '../components/ActivityRow'
@@ -31,7 +28,6 @@ function CardLink({ to, children }) {
 
 export default function StudentDashboardPage() {
   useDocumentTitle('Dashboard')
-  const { db } = useStore()
   const { user, profile } = useAuth()
   const { savedRows, isSaved, toggleSave } = useSavedListings()
 
@@ -40,30 +36,18 @@ export default function StudentDashboardPage() {
   const resume = profile?.resume ?? null
   const analysing = resume?.status === 'pending'
 
-  const applications = getApplicationsForStudent(db, user.id)
-  const appliedIds = applications.map((a) => a.listingId)
-  const openListings = getOpenListings(db)
-
-  // recommendations (FR-S3). They use stored data, so they still show when the AI is down (FR-AI5).
-  let recommended = []
-  if (resume && !analysing) {
-    recommended = recommendListings(profile, openListings, { excludeIds: appliedIds, limit: RULES.MAX_RECOMMENDATIONS })
-  } else if (analysing) {
-    // while the resume is analysed: newest open listings for the student's major, no labels
-    recommended = openListings
-      .filter((l) => !appliedIds.includes(l.id) && (!profile.major || (l.majors ?? []).length === 0 || l.majors.includes(profile.major)))
-      .sort((a, b) => new Date(b.postedAt) - new Date(a.postedAt))
-      .slice(0, RULES.MAX_RECOMMENDATIONS)
-      .map((listing) => ({ listing, label: null }))
-  }
+  // recommendations (FR-S3) come from the server: best first, already-applied listings left out
+  const recs = useApi(resume ? '/students/me/recommendations' : null)
+  const recommended = recs.data?.data ?? []
+  // the server sends newest first
+  const { data: applications } = useApi('/applications')
+  const recentApplications = applications?.data.slice(0, 3) ?? []
 
   const closingSoon = savedRows
-    .map((s) => getListing(db, s.listingId))
+    .map((s) => s.listing)
     .filter((l) => l && isListingOpen(l))
     .sort((a, b) => new Date(a.deadline) - new Date(b.deadline))
     .slice(0, 3)
-
-  const recentApplications = [...applications].sort((a, b) => new Date(b.appliedAt) - new Date(a.appliedAt)).slice(0, 3)
 
   return (
     <div className="pb-4">
@@ -99,7 +83,13 @@ export default function StudentDashboardPage() {
         ) : (
           <>
             {analysing && <Spinner label="We're analysing your resume" className="mt-4" />}
-            {recommended.length === 0 ? (
+            {recs.error ? (
+              <Alert tone="danger" title="Could not load recommendations" className="mt-4">
+                {recs.error.message}
+              </Alert>
+            ) : recs.loading ? (
+              <Spinner label="Loading recommendations" className="mt-4" />
+            ) : recommended.length === 0 ? (
               <Card className="mt-4">
                 <EmptyState
                   title="No recommendations right now"
@@ -109,21 +99,17 @@ export default function StudentDashboardPage() {
               </Card>
             ) : (
               <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                {recommended.map(({ listing, label }) => {
-                  const company = getListingCompany(db, listing)
-                  return (
-                    <ListingCard
-                      key={listing.id}
-                      listing={listing}
-                      companyName={company?.name ?? ''}
-                      companyLogo={company?.logo}
-                      saved={isSaved(listing.id)}
-                      onToggleSave={() => toggleSave(listing.id)}
-                      matchLabel={label ?? undefined}
-                      showDeadline
-                    />
-                  )
-                })}
+                {recommended.map(({ listing, label }) => (
+                  <ListingCard
+                    key={listing.id}
+                    listing={listing}
+                    companyName={listingCompany(listing).name}
+                    saved={isSaved(listing.id)}
+                    onToggleSave={() => toggleSave(listing.id)}
+                    matchLabel={label ?? undefined}
+                    showDeadline
+                  />
+                ))}
               </div>
             )}
           </>
@@ -147,15 +133,14 @@ export default function StudentDashboardPage() {
           ) : (
             <ul>
               {closingSoon.map((listing) => {
-                const company = getListingCompany(db, listing)
+                const companyName = listingCompany(listing).name
                 return (
                   <ActivityRow
                     key={listing.id}
                     to={PATHS.listing(listing.id)}
-                    avatarName={company?.name ?? ''}
-                    avatarSrc={company?.logo}
+                    avatarName={companyName}
                     title={listing.title}
-                    subtitle={`${company?.name ?? ''} · ${listing.city}`}
+                    subtitle={`${companyName} · ${listing.city}`}
                     right={
                       <span className={cn('text-[11px] font-semibold', daysUntil(listing.deadline) <= 3 ? 'text-danger' : 'text-muted')}>
                         {deadlineLabel(listing.deadline)}
@@ -183,14 +168,13 @@ export default function StudentDashboardPage() {
           ) : (
             <ul>
               {recentApplications.map((app) => {
-                const listing = getListing(db, app.listingId)
-                const companyName = listing ? companyNameOf(db, listing) : ''
+                const listing = app.listing ?? null
+                const companyName = listingCompany(listing).name
                 return (
                   <ActivityRow
                     key={app.id}
                     to={PATHS.student.applications}
                     avatarName={companyName}
-                    avatarSrc={listing ? getListingCompany(db, listing)?.logo : null}
                     title={listing?.title ?? 'Listing removed'}
                     subtitle={companyName}
                     right={<StatusBadge status={app.status} />}
