@@ -16,7 +16,7 @@ test('the demo seed loads and its demo logins work', async () => {
   for (const [email, password] of [
     ['nora@iau.edu.sa', 'Student123'],
     ['hr@aramcodigital.sa', 'Company123'],
-    ['admin@internconnect.sa', 'Admin1234'],
+    ['admin@internconnect.sa', 'Demo-d2ad0606dba5'],
   ]) {
     await api.post('/api/auth/login').send({ email, password }).expect(200)
   }

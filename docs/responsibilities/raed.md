@@ -25,7 +25,7 @@ npm run dev                                 # open http://localhost:5173
 
 Demo logins (buttons on the login page):
 - Company **hr@aramcodigital.sa / Company123** → Listings → *AI Engineer Trainee* (closed, 10 applicants Under Review, 1 Withdrawn, one draft table "Strong ML background") → **Applicants**. This is where your workspace appears. *Cybersecurity Summer Training* has an approved shortlist → your Short-Listed page.
-- Admin **admin@internconnect.sa / Admin1234** → all admin pages.
+- Admin **admin@internconnect.sa / Demo-d2ad0606dba5** → all admin pages.
 
 Before you start each day: `git pull origin main`.
 

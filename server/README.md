@@ -115,7 +115,7 @@ After `npm run seed` (same accounts as the front-end prototype):
 | Company | `hr@aramcodigital.sa` | `Company123` | Open and closed postings, applicants, a shortlist |
 | Company | `admin@naseej.sa` | `Company123` | Pending approval |
 | Company | `careers@novaretail.sa` | `Company123` | Rejected (can resubmit) |
-| Admin | `admin@internconnect.sa` | `Admin1234` | Admin console |
+| Admin | `admin@internconnect.sa` | `Demo-d2ad0606dba5` | Admin console |
 | Student | `new.student@ksu.edu.sa` | `Student123` | Not verified yet (login refused) |
 | Student | `suspended@ksu.edu.sa` | `Student123` | Suspended (login refused) |
 

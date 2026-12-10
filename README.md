@@ -81,7 +81,7 @@ The login page has buttons that fill these in for you.
 | Company | `hr@aramcodigital.sa` | `Company123` | Open postings, a closed posting ready for shortlisting, an approved shortlist |
 | Company (pending) | `admin@naseej.sa` | `Company123` | "Waiting for approval" page |
 | Company (rejected) | `careers@novaretail.sa` | `Company123` | Rejection reason + resubmit form |
-| Admin | `admin@internconnect.sa` | `Admin1234` | Admin console |
+| Admin | `admin@internconnect.sa` | `Demo-d2ad0606dba5` | Admin console |
 | Unverified student | `new.student@ksu.edu.sa` | `Student123` | "Verify your email first" message |
 | Suspended student | `suspended@ksu.edu.sa` | `Student123` | "Your account has been suspended" message |
 

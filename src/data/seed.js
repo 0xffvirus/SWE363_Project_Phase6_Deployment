@@ -14,7 +14,7 @@ import { daysFromNow } from '../lib/format.js'
 
 const DEMO_PASSWORD_STUDENT = 'Student123'
 const DEMO_PASSWORD_COMPANY = 'Company123'
-const DEMO_PASSWORD_ADMIN = 'Admin1234'
+const DEMO_PASSWORD_ADMIN = 'Demo-d2ad0606dba5'
 
 // ---------- companies ----------
 function buildCompanies() {
