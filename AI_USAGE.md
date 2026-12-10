@@ -41,6 +41,18 @@ Every team member lists the AI tools they used (including code autocomplete) and
   - Admin: `src/features/admin/**`
   - Declaration and evidence: `docs/ai-declaration/raed.md`, `docs/ai-evidence/raed/`
 
+## Phase 7 – Demo and Report
+
+AI use in Phases 1–6 is already documented: Phases 1–3 in the Phases 1, 2 and 3 AI Usage Declaration on Blackboard, Phase 4 in this file and `docs/ai-declaration/` + `docs/ai-evidence/`, and Phases 5–6 in the declarations submitted with those milestones. This section only adds Phase 7.
+
+### All members (Musa Ibn Rashid, Asim Asiri, Bahaa Najjar, Raed Abumostafa)
+
+- **Tool:** Claude (Anthropic, claude.ai, model Claude Opus 5.5), one shared session run from Musa's account with all four members present.
+- **Used for:** reading this repository and our Phase 1–6 Blackboard submissions, drafting the final report (all sections, code highlights, estimated time-sheet), capturing and annotating the GUI screenshots from the live app, writing the demo script (used as a loose guide), preparing the Phase 7 AI declaration and writing this section. We checked every section against the code and the live app and corrected what was wrong.
+- **Not AI:** the demo video narration is our own voices; no AI voice-over, editing, subtitles or generated visuals in the video.
+- **Files affected:** `Team 14 SWE 363-01 - Phase 7 - Final Report.pdf` (and .docx), the demo script, `Team 14 SWE 363-01 - Phase 7 - AI Declaration.pdf`, `AI_USAGE.md` (this section). No application code was changed in Phase 7.
+- **Evidence:** full conversation and intermediate files in `Team 14 SWE 363-01 - Phase 7 - AI Evidence.zip` on Blackboard.
+
 ## Earlier phases
 
 - **Phase 3:** the clickable desktop prototype was built in Figma Make (AI-assisted), from our annotated wireframes. It is the design reference for this phase.
