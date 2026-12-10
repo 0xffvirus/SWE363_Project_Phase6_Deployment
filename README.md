@@ -6,7 +6,7 @@ Team 14 · SWE 363-01 · KFUPM
 
 This repository holds the **React front-end** (`src/`) and the **Node.js + Express + MongoDB back-end** ([`server/`](server/README.md)), connected: every screen reads and writes through the REST API, and in production one Express server serves both the API and the built front-end on a single HTTPS URL.
 
-- **Live app:** _add the URL after deploying (see [Deployment](#deployment))_
+- **Live app:** https://interconnect-rw5pg4.cranl.net/login
 - **API reference, database design, security and tests:** [server/README.md](server/README.md)
 
 - Phase 3 annotated wireframes (Figma): https://www.figma.com/design/TTgWHwlEfcfQgtLAXtT716/InternConnect---Phase-3-Annotated-Wireframes?node-id=0-1
